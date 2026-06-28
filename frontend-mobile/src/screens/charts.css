@@ -1,0 +1,49 @@
+.Charts__scroll {
+  flex: 1;
+}
+
+.LineChart {
+  width: 100%;
+  height: 180px;
+  margin-top: var(--space-2);
+  margin-bottom: var(--space-2);
+}
+
+.Charts__stats {
+  display: flex;
+  flex-direction: row;
+  flex-wrap: wrap;
+  margin-top: var(--space-2);
+}
+
+.Charts__stat {
+  display: flex;
+  flex-direction: column;
+  margin-right: var(--space-5);
+  margin-bottom: var(--space-2);
+}
+
+.Charts__statValue {
+  font-size: var(--font-md);
+  font-weight: 700;
+  color: var(--color-text);
+}
+
+.Charts__statLabel {
+  font-size: var(--font-xs);
+  color: var(--color-text-muted);
+}
+
+.Charts__controlLabel {
+  font-size: var(--font-xs);
+  font-weight: 600;
+  color: var(--color-text-muted);
+  margin-bottom: var(--space-2);
+  margin-top: var(--space-2);
+}
+
+.Charts__metaLine {
+  font-size: var(--font-xs);
+  color: var(--color-text-muted);
+  margin-top: var(--space-2);
+}
