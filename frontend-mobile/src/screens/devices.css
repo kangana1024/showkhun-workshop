@@ -1,0 +1,83 @@
+.Devices__scroll {
+  flex: 1;
+}
+
+.DeviceRow__head {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  justify-content: space-between;
+}
+
+.DeviceRow__titleBox {
+  display: flex;
+  flex-direction: column;
+  flex: 1;
+  margin-right: var(--space-2);
+}
+
+.DeviceRow__name {
+  font-size: var(--font-md);
+  font-weight: 600;
+  color: var(--color-text);
+}
+
+.DeviceRow__meta {
+  font-size: var(--font-xs);
+  color: var(--color-text-muted);
+  margin-top: 2px;
+}
+
+.Detail__infoRow {
+  display: flex;
+  flex-direction: row;
+  justify-content: space-between;
+  margin-bottom: var(--space-2);
+}
+
+.Detail__infoLabel {
+  font-size: var(--font-sm);
+  color: var(--color-text-muted);
+}
+
+.Detail__infoValue {
+  font-size: var(--font-sm);
+  color: var(--color-text);
+  font-weight: 600;
+}
+
+.Detail__sectionTitle {
+  font-size: var(--font-sm);
+  font-weight: 700;
+  color: var(--color-text-muted);
+  margin-bottom: var(--space-3);
+  margin-top: var(--space-2);
+}
+
+.Detail__commandList {
+  display: flex;
+  flex-direction: column;
+}
+
+.Detail__commandButton {
+  margin-bottom: var(--space-2);
+}
+
+.Detail__feedback {
+  font-size: var(--font-sm);
+  color: var(--color-primary);
+  margin-top: var(--space-2);
+}
+
+.Detail__back {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  padding: var(--space-2);
+}
+
+.Detail__backLabel {
+  font-size: var(--font-md);
+  color: var(--color-primary);
+  font-weight: 600;
+}
