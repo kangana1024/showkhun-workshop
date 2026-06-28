@@ -16,7 +16,9 @@ import (
 
 	"github.com/kangana1024/showkhun-workshop/backend/internal/config"
 	"github.com/kangana1024/showkhun-workshop/backend/internal/database"
+	"github.com/kangana1024/showkhun-workshop/backend/internal/handler"
 	"github.com/kangana1024/showkhun-workshop/backend/internal/logger"
+	"github.com/kangana1024/showkhun-workshop/backend/internal/ratelimit"
 	repomongo "github.com/kangana1024/showkhun-workshop/backend/internal/repository/mongo"
 	"github.com/kangana1024/showkhun-workshop/backend/internal/server"
 	"github.com/kangana1024/showkhun-workshop/backend/internal/service"
@@ -63,9 +65,23 @@ func main() {
 
 	deviceService := service.NewDeviceService(deviceRepo)
 
+	// InfluxDB client for sensor time-series. Construction performs no network
+	// I/O; reachability is reported via the /healthz check.
+	influx := database.NewInflux(cfg.Influx)
+	log.Info("influxdb client initialised",
+		zap.String("url", cfg.Influx.URL),
+		zap.String("bucket", cfg.Influx.Bucket),
+	)
+
+	sensorService := service.NewSensorService(deviceRepo, influx, cfg.Influx.Measurement)
+	sensorLimiter := ratelimit.New(cfg.Ingest.RateLimit, cfg.Ingest.RateWindow)
+	sensorHandler := handler.NewSensorHandler(sensorService, sensorLimiter, cfg.Ingest.MaxBatchSize)
+
 	app := server.New(cfg, log, server.Dependencies{
 		Mongo:         db,
+		Influx:        influx,
 		DeviceService: deviceService,
+		SensorHandler: sensorHandler,
 	})
 
 	// Run the HTTP listener in its own goroutine so the main goroutine can wait
@@ -96,6 +112,8 @@ func main() {
 	if err := db.Disconnect(ctx); err != nil {
 		log.Error("failed to disconnect from mongodb", zap.Error(err))
 	}
+
+	influx.Close()
 
 	log.Info("server stopped cleanly")
 }
