@@ -108,7 +108,7 @@ func TestSensorService_Ingest(t *testing.T) {
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
 			bc := &mockBroadcaster{}
-			svc := NewSensorService(tc.lookup, tc.writer, bc, "sensor_data")
+			svc := NewSensorService(tc.lookup, tc.writer, bc, nil, "sensor_data")
 			err := svc.Ingest(context.Background(), tc.reading)
 
 			if tc.name == "writer failure propagates" {
@@ -159,7 +159,7 @@ func TestSensorService_IngestBatch(t *testing.T) {
 		bc := &mockBroadcaster{}
 		svc := NewSensorService(
 			&mockDeviceLookup{fn: func(_ context.Context, id string) (*model.Device, error) { return enabledDevice(id), nil }},
-			w, bc, "sensor_data",
+			w, bc, nil, "sensor_data",
 		)
 		readings := []model.SensorReading{
 			{DeviceID: "a", Fields: map[string]float64{"t": 1}},
@@ -183,7 +183,7 @@ func TestSensorService_IngestBatch(t *testing.T) {
 				}
 				return enabledDevice(id), nil
 			}},
-			w, nil, "sensor_data",
+			w, nil, nil, "sensor_data",
 		)
 		readings := []model.SensorReading{
 			{DeviceID: "a", Fields: map[string]float64{"t": 1}},
@@ -203,7 +203,7 @@ func TestSensorService_TimestampHandling(t *testing.T) {
 	w := &mockWriter{}
 	svc := NewSensorService(
 		&mockDeviceLookup{fn: func(_ context.Context, id string) (*model.Device, error) { return enabledDevice(id), nil }},
-		w, nil, "sensor_data",
+		w, nil, nil, "sensor_data",
 	)
 	ts := time.Date(2026, 3, 26, 10, 30, 0, 0, time.UTC)
 	if err := svc.Ingest(context.Background(), model.SensorReading{
