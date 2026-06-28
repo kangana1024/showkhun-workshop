@@ -2,6 +2,8 @@ import { RouterProvider } from 'react-router'
 import { QueryProvider } from './providers/QueryProvider'
 import { router } from './routes/router'
 import { bootstrapSession } from './auth/session'
+import { Toaster } from './components/ui/Toaster'
+import { ConfirmDialogHost } from './components/ui/ConfirmDialog'
 
 // Restore any persisted session before the first render. bootstrapSession is
 // synchronous and idempotent, so running it once at module load means the
@@ -13,6 +15,8 @@ export function App() {
   return (
     <QueryProvider>
       <RouterProvider router={router} />
+      <Toaster />
+      <ConfirmDialogHost />
     </QueryProvider>
   )
 }
