@@ -64,6 +64,9 @@ showkhun-workshop/
 │   │   ├── model/                # domain entities (Device, User, Group, AlertRule)
 │   │   ├── validate/             # shared validator (go-playground/validator)
 │   │   ├── repository/           # persistence interfaces + MongoDB impl (mongo/)
+│   │   ├── service/              # business logic (device CRUD/bulk) + unit tests
+│   │   ├── handler/              # thin HTTP handlers (device routes)
+│   │   ├── httpx/                # shared JSON error/list envelope helpers
 │   │   └── server/               # ประกอบ Fiber app + middleware + routes
 │   ├── Dockerfile                # multi-stage build → distroless
 │   ├── .env.example
@@ -147,6 +150,38 @@ make down
 | `make test`   | รัน backend tests |
 | `make vet`    | `go vet` |
 | `make fmt`    | จัด format โค้ด |
+
+---
+
+## Device API (REST)
+
+CRUD สำหรับ device registry อยู่ภายใต้ `/api/v1/devices` (handler → service → repository)
+ทุก response ใช้ envelope เดียวกัน: สำเร็จ `{"data": ...}`, error `{"error":{"code","message"}}`
+
+| Method | Path | ทำอะไร |
+|--------|------|--------|
+| `POST`   | `/api/v1/devices`            | สร้าง device ใหม่ (ออก ingestion token ให้อัตโนมัติ) |
+| `POST`   | `/api/v1/devices/bulk`       | สร้างหลายตัวพร้อมกัน (unordered; ข้ามตัวที่ device_id ซ้ำ) |
+| `GET`    | `/api/v1/devices`            | list + filter + sort + pagination |
+| `GET`    | `/api/v1/devices/:id`        | ดึง device ตาม id |
+| `PUT`    | `/api/v1/devices/:id`        | แก้ไข (เฉพาะ field ที่ส่งมา) |
+| `PATCH`  | `/api/v1/devices/:id/status` | อัปเดตเฉพาะ status |
+| `DELETE` | `/api/v1/devices/:id`        | ลบ device |
+
+Query parameters ของ list: `status`, `type`, `group_id`, `enabled`, `tags`
+(คั่นด้วย comma, match แบบ AND), `search` (ค้น name/device_id แบบ case-insensitive
+และ escape regex ให้แล้ว), `sort` (เช่น `name` หรือ `-created_at`), `limit`
+(สูงสุด 100), `offset`
+
+```bash
+# สร้าง device
+curl -X POST http://localhost:3000/api/v1/devices \
+  -H 'Content-Type: application/json' \
+  -d '{"device_id":"sensor-temp-001","name":"Temp Sensor","type":"temperature_humidity","tags":["critical"]}'
+
+# list เฉพาะ type motion เรียงตามชื่อ
+curl "http://localhost:3000/api/v1/devices?type=motion&sort=name&limit=20"
+```
 
 ---
 
