@@ -1,0 +1,65 @@
+.Screen {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  background-color: var(--color-bg);
+}
+
+.Screen__body {
+  flex: 1;
+  padding-left: var(--space-4);
+  padding-right: var(--space-4);
+}
+
+.ScreenHeader {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  justify-content: space-between;
+  padding-left: var(--space-4);
+  padding-right: var(--space-4);
+  padding-top: var(--space-5);
+  padding-bottom: var(--space-3);
+}
+
+.ScreenHeader__titles {
+  display: flex;
+  flex-direction: column;
+  flex: 1;
+}
+
+.ScreenHeader__title {
+  font-size: var(--font-xl);
+  font-weight: 700;
+  color: var(--color-text);
+}
+
+.ScreenHeader__subtitle {
+  font-size: var(--font-sm);
+  color: var(--color-text-muted);
+  margin-top: 2px;
+}
+
+.ScreenHeader__action {
+  padding: var(--space-2);
+}
+
+.ScreenHeader__actionLabel {
+  font-size: var(--font-sm);
+  font-weight: 600;
+  color: var(--color-primary);
+}
+
+.Placeholder {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  padding-top: var(--space-6);
+}
+
+.Placeholder__text {
+  font-size: var(--font-sm);
+  color: var(--color-text-muted);
+  text-align: center;
+}

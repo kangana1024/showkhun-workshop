@@ -1,0 +1,125 @@
+/* Shared UI primitive styles. All colors come from the theme variables defined
+ * in theme/theme.css. */
+
+.Card {
+  background-color: var(--color-surface);
+  border-radius: var(--radius-md);
+  border-width: 1px;
+  border-style: solid;
+  border-color: var(--color-border);
+  padding: var(--space-4);
+  margin-bottom: var(--space-3);
+}
+
+.Card--flat {
+  border-width: 0px;
+  background-color: var(--color-surface-2);
+}
+
+.Button {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  justify-content: center;
+  border-radius: var(--radius-sm);
+  padding-top: var(--space-3);
+  padding-bottom: var(--space-3);
+  padding-left: var(--space-5);
+  padding-right: var(--space-5);
+}
+
+.Button__label {
+  font-size: var(--font-md);
+  font-weight: 600;
+}
+
+.Button--primary {
+  background-color: var(--color-primary);
+}
+.Button--primary .Button__label {
+  color: var(--color-primary-text);
+}
+
+.Button--secondary {
+  background-color: var(--color-surface-2);
+  border-width: 1px;
+  border-style: solid;
+  border-color: var(--color-border);
+}
+.Button--secondary .Button__label {
+  color: var(--color-text);
+}
+
+.Button--danger {
+  background-color: var(--color-danger);
+}
+.Button--danger .Button__label {
+  color: #ffffff;
+}
+
+.Button--ghost {
+  background-color: transparent;
+}
+.Button--ghost .Button__label {
+  color: var(--color-primary);
+}
+
+.Button--block {
+  width: 100%;
+}
+
+.Button--disabled {
+  opacity: 0.5;
+}
+
+.Badge {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  align-self: flex-start;
+  border-radius: 999px;
+  padding-top: 2px;
+  padding-bottom: 2px;
+  padding-left: var(--space-3);
+  padding-right: var(--space-3);
+}
+
+.Badge__label {
+  font-size: var(--font-xs);
+  font-weight: 600;
+}
+
+.Badge--neutral {
+  background-color: var(--color-neutral-soft);
+}
+.Badge--neutral .Badge__label {
+  color: var(--color-neutral);
+}
+
+.Badge--success {
+  background-color: var(--color-success-soft);
+}
+.Badge--success .Badge__label {
+  color: var(--color-success);
+}
+
+.Badge--warning {
+  background-color: var(--color-warning-soft);
+}
+.Badge--warning .Badge__label {
+  color: var(--color-warning);
+}
+
+.Badge--danger {
+  background-color: var(--color-danger-soft);
+}
+.Badge--danger .Badge__label {
+  color: var(--color-danger);
+}
+
+.Badge--info {
+  background-color: var(--color-info-soft);
+}
+.Badge--info .Badge__label {
+  color: var(--color-info);
+}

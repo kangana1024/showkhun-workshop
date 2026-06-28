@@ -1,0 +1,28 @@
+page {
+  display: flex;
+  flex-direction: column;
+}
+
+.ThemeRoot {
+  display: flex;
+  flex-direction: column;
+  flex: 1;
+  min-height: 100vh;
+  background-color: var(--color-bg);
+}
+
+.AppShell {
+  display: flex;
+  flex-direction: column;
+  flex: 1;
+}
+
+.AppShell__content {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+}
+
+text {
+  color: var(--color-text);
+}
