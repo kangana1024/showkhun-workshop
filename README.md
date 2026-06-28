@@ -361,6 +361,53 @@ backend จะ fan-out ข้อความ `sensor_data` ไปยังทุ
 
 ---
 
+## Alerting (Go engine)
+
+alert engine เขียนด้วย Go ทำงานใน **ingestion path เดียวกัน** กับ REST + MQTT
+ทุก reading ที่เข้ามาจะถูก evaluate กับ rule ที่ enabled (scope ตาม device หรือ
+global) ถ้าเข้าเงื่อนไขและไม่ติด cooldown จะบันทึก `alert_history` (Mongo, มี TTL
+index ลบ record เก่าอัตโนมัติ) แล้ว dispatch notification ผ่าน Webhook
+(Slack-compatible JSON) ที่อยู่หลัง interface — เพิ่ม channel อื่น (email ฯลฯ) ได้
+
+rule 3 แบบ:
+
+| Type | เงื่อนไข | field ที่ใช้ |
+|------|----------|-------------|
+| `threshold` | metric เทียบ operator (`gt/gte/lt/lte/eq/neq`) กับ value | `metric`, `operator`, `value` |
+| `offline`   | gap ระหว่าง reading เกิน window → device เงียบ | `offline_after_seconds` |
+| `anomaly`   | z-score ของ metric เทียบ baseline เกิน threshold | `metric`, `zscore_threshold` |
+
+CRUD ที่ `/api/v1/alert-rules`:
+
+| Method | Path | ทำอะไร |
+|--------|------|--------|
+| `POST`   | `/api/v1/alert-rules`     | สร้าง rule (validate per-type) |
+| `GET`    | `/api/v1/alert-rules`     | list + filter (`enabled`, `type`, `device_id`) + pagination |
+| `GET`    | `/api/v1/alert-rules/:id` | ดึง rule |
+| `PUT`    | `/api/v1/alert-rules/:id` | แก้ไข (partial) |
+| `DELETE` | `/api/v1/alert-rules/:id` | ลบ |
+
+```bash
+# rule: temperature > 30 = warning, cooldown 60s, เฉพาะ device นี้
+curl -X POST http://localhost:3000/api/v1/alert-rules -H 'Content-Type: application/json' \
+  -d '{"name":"High Temp","type":"threshold","severity":"warning",
+       "device_id":"sensor-temp-001","cooldown_seconds":60,
+       "condition":{"metric":"temperature","operator":"gt","value":30}}'
+
+# ยิงค่าที่ทะลุ threshold -> alert ถูกบันทึก + ยิง webhook
+curl -X POST http://localhost:3000/api/v1/sensors/data -H 'Content-Type: application/json' \
+  -d '{"device_id":"sensor-temp-001","fields":{"temperature":35}}'
+```
+
+ตั้ง webhook (Slack incoming webhook) ผ่าน `APP_ALERT_WEBHOOK_URL` — URL เป็น
+**config เท่านั้น ไม่รับจาก request** และถูก validate กัน SSRF ตอน startup
+(ปฏิเสธ scheme ที่ไม่ใช่ http/https และ host ที่ชี้ private/loopback/link-local
+รวมถึง metadata endpoint `169.254.169.254` เว้นแต่ตั้ง
+`APP_ALERT_WEBHOOK_ALLOW_PRIVATE_HOSTS=true` สำหรับ dev) payload ของ webhook
+ไม่มี secret ใดๆ
+
+---
+
 ## พอร์ตที่ใช้ (Service Ports)
 
 | Service | Port | หมายเหตุ |

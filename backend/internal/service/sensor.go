@@ -30,6 +30,13 @@ type Broadcaster interface {
 	Broadcast(msgType, room string, payload any)
 }
 
+// AlertEvaluator evaluates a persisted reading against the alerting rules. It is
+// the seam to the alert engine; optional (may be nil). It must not block the
+// ingestion path or return errors — alerting is a best-effort side channel.
+type AlertEvaluator interface {
+	Evaluate(ctx context.Context, deviceID string, fields map[string]float64, now time.Time)
+}
+
 // LiveReading is the payload broadcast to WebSocket subscribers after a reading
 // is persisted. It is a transport-friendly projection of the stored data.
 type LiveReading struct {
@@ -54,15 +61,16 @@ type SensorService struct {
 	devices     deviceLookup
 	writer      PointWriter
 	broadcaster Broadcaster
+	alerts      AlertEvaluator
 	measurement string
 }
 
-// NewSensorService constructs a SensorService. broadcaster may be nil.
-func NewSensorService(devices deviceLookup, writer PointWriter, broadcaster Broadcaster, measurement string) *SensorService {
+// NewSensorService constructs a SensorService. broadcaster and alerts may be nil.
+func NewSensorService(devices deviceLookup, writer PointWriter, broadcaster Broadcaster, alerts AlertEvaluator, measurement string) *SensorService {
 	if measurement == "" {
 		measurement = "sensor_data"
 	}
-	return &SensorService{devices: devices, writer: writer, broadcaster: broadcaster, measurement: measurement}
+	return &SensorService{devices: devices, writer: writer, broadcaster: broadcaster, alerts: alerts, measurement: measurement}
 }
 
 // prepared holds an Influx point together with the live projection used to fan
@@ -83,6 +91,7 @@ func (s *SensorService) Ingest(ctx context.Context, r model.SensorReading) error
 		return err
 	}
 	s.fanOut(p.live)
+	s.evaluateAlerts(ctx, p.live)
 	return nil
 }
 
@@ -105,8 +114,19 @@ func (s *SensorService) IngestBatch(ctx context.Context, readings []model.Sensor
 	}
 	for _, p := range prepped {
 		s.fanOut(p.live)
+		s.evaluateAlerts(ctx, p.live)
 	}
 	return len(points), nil
+}
+
+// evaluateAlerts runs the alert engine over a persisted reading. It is a no-op
+// when no evaluator is wired. Alerting must never affect the ingestion result,
+// so the evaluator itself swallows and logs its errors.
+func (s *SensorService) evaluateAlerts(ctx context.Context, live LiveReading) {
+	if s.alerts == nil {
+		return
+	}
+	s.alerts.Evaluate(ctx, live.DeviceID, live.Fields, live.Timestamp)
 }
 
 // fanOut broadcasts a persisted reading to the device room (and group room, if

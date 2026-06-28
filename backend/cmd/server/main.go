@@ -19,6 +19,7 @@ import (
 	"github.com/kangana1024/showkhun-workshop/backend/internal/handler"
 	"github.com/kangana1024/showkhun-workshop/backend/internal/logger"
 	mqttx "github.com/kangana1024/showkhun-workshop/backend/internal/mqtt"
+	"github.com/kangana1024/showkhun-workshop/backend/internal/notify"
 	"github.com/kangana1024/showkhun-workshop/backend/internal/ratelimit"
 	repomongo "github.com/kangana1024/showkhun-workshop/backend/internal/repository/mongo"
 	"github.com/kangana1024/showkhun-workshop/backend/internal/server"
@@ -68,6 +69,23 @@ func main() {
 
 	deviceService := service.NewDeviceService(deviceRepo)
 
+	// Alerting repositories: rules and history (the latter with a TTL index).
+	alertRuleRepo := repomongo.NewAlertRuleRepository(db.Database())
+	alertHistoryRepo := repomongo.NewAlertHistoryRepository(db.Database())
+	alertIdxCtx, alertIdxCancel := context.WithTimeout(context.Background(), cfg.Mongo.OperationTimeout)
+	if err := alertRuleRepo.EnsureIndexes(alertIdxCtx); err != nil {
+		alertIdxCancel()
+		log.Fatal("failed to ensure alert rule indexes", zap.Error(err))
+	}
+	if err := alertHistoryRepo.EnsureIndexes(alertIdxCtx); err != nil {
+		alertIdxCancel()
+		log.Fatal("failed to ensure alert history indexes", zap.Error(err))
+	}
+	alertIdxCancel()
+	log.Info("alert indexes ensured")
+
+	alertRuleService := service.NewAlertRuleService(alertRuleRepo)
+
 	// InfluxDB client for sensor time-series. Construction performs no network
 	// I/O; reachability is reported via the /healthz check.
 	influx := database.NewInflux(cfg.Influx)
@@ -98,7 +116,32 @@ func main() {
 	hub := ws.NewHub(log)
 	go hub.Run()
 
-	sensorService := service.NewSensorService(deviceRepo, influx, hub, cfg.Influx.Measurement)
+	// Alert engine: evaluates each ingested reading against the configured rules
+	// and dispatches notifications. The webhook URL is validated for SSRF safety
+	// here; a bad URL aborts startup rather than shipping a dangerous config.
+	var alertEngine *service.AlertEngine
+	if cfg.Alert.Enabled {
+		var notifier notify.Notifier
+		if cfg.Alert.WebhookURL != "" {
+			wh, err := notify.NewWebhookNotifier(notify.WebhookConfig{
+				URL:               cfg.Alert.WebhookURL,
+				Timeout:           cfg.Alert.WebhookTimeout,
+				AllowPrivateHosts: cfg.Alert.WebhookAllowPrivateHosts,
+			})
+			if err != nil {
+				log.Fatal("invalid alert webhook configuration", zap.Error(err))
+			}
+			notifier = notify.NewMulti(wh)
+			log.Info("alert webhook notifier enabled")
+		} else {
+			log.Info("alert engine enabled without a webhook notifier (set APP_ALERT_WEBHOOK_URL to enable)")
+		}
+		alertEngine = service.NewAlertEngine(alertRuleRepo, alertHistoryRepo, notifier, alertLog{log})
+	} else {
+		log.Info("alert engine disabled by configuration")
+	}
+
+	sensorService := service.NewSensorService(deviceRepo, influx, hub, alertEngine, cfg.Influx.Measurement)
 	sensorLimiter := ratelimit.New(cfg.Ingest.RateLimit, cfg.Ingest.RateWindow)
 	sensorHandler := handler.NewSensorHandler(sensorService, sensorLimiter, cfg.Ingest.MaxBatchSize)
 
@@ -133,6 +176,7 @@ func main() {
 		DeviceService:  deviceService,
 		SensorHandler:  sensorHandler,
 		ReadingHandler: readingHandler,
+		AlertHandler:   handler.NewAlertHandler(alertRuleService),
 		WSHandler:      handler.NewWSHandler(hub, log),
 	}
 	if mqttClient != nil {
@@ -180,4 +224,18 @@ func main() {
 	influx.Close()
 
 	log.Info("server stopped cleanly")
+}
+
+// alertLog adapts a *zap.Logger to the small logging seam the alert engine needs
+// (Warn(msg string, fields ...any)), translating alternating key/value pairs into
+// zap fields.
+type alertLog struct{ log *zap.Logger }
+
+func (a alertLog) Warn(msg string, fields ...any) {
+	zf := make([]zap.Field, 0, len(fields)/2)
+	for i := 0; i+1 < len(fields); i += 2 {
+		key, _ := fields[i].(string)
+		zf = append(zf, zap.Any(key, fields[i+1]))
+	}
+	a.log.Warn(msg, zf...)
 }

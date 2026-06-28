@@ -46,6 +46,9 @@ type Config struct {
 
 	// MQTT holds the MQTT broker connection settings.
 	MQTT MQTTConfig
+
+	// Alert holds the alerting/notification settings.
+	Alert AlertConfig
 }
 
 // MongoConfig holds the settings used to connect to MongoDB.
@@ -161,6 +164,25 @@ type MQTTConfig struct {
 	PublishTimeout time.Duration
 }
 
+// AlertConfig holds the alerting and notification settings.
+type AlertConfig struct {
+	// Enabled toggles the alert engine. When false, readings are not evaluated.
+	Enabled bool
+
+	// WebhookURL is the Slack-compatible incoming-webhook endpoint alerts are
+	// posted to. It is operator-configured (never request-supplied) and is
+	// validated for SSRF safety at startup. Empty disables the webhook notifier.
+	WebhookURL string
+
+	// WebhookTimeout bounds a single webhook delivery attempt.
+	WebhookTimeout time.Duration
+
+	// WebhookAllowPrivateHosts permits the webhook URL to resolve to private or
+	// loopback addresses. Off by default; enable only for trusted internal
+	// endpoints during local development.
+	WebhookAllowPrivateHosts bool
+}
+
 // Load reads configuration from the environment, applying sensible defaults so
 // the server can boot with zero configuration during local development.
 func Load() (*Config, error) {
@@ -239,6 +261,13 @@ func Load() (*Config, error) {
 	v.SetDefault("MQTT_MAX_RECONNECT_INTERVAL", "2m")
 	v.SetDefault("MQTT_PUBLISH_TIMEOUT", "5s")
 
+	// Alerting. The webhook URL is empty by default (no notifier); supply a
+	// Slack-compatible incoming webhook via APP_ALERT_WEBHOOK_URL to enable it.
+	v.SetDefault("ALERT_ENABLED", true)
+	v.SetDefault("ALERT_WEBHOOK_URL", "")
+	v.SetDefault("ALERT_WEBHOOK_TIMEOUT", "5s")
+	v.SetDefault("ALERT_WEBHOOK_ALLOW_PRIVATE_HOSTS", false)
+
 	cfg := &Config{
 		Env:              v.GetString("ENV"),
 		Host:             v.GetString("HOST"),
@@ -288,6 +317,12 @@ func Load() (*Config, error) {
 			ConnectTimeout:       v.GetDuration("MQTT_CONNECT_TIMEOUT"),
 			MaxReconnectInterval: v.GetDuration("MQTT_MAX_RECONNECT_INTERVAL"),
 			PublishTimeout:       v.GetDuration("MQTT_PUBLISH_TIMEOUT"),
+		},
+		Alert: AlertConfig{
+			Enabled:                  v.GetBool("ALERT_ENABLED"),
+			WebhookURL:               v.GetString("ALERT_WEBHOOK_URL"),
+			WebhookTimeout:           v.GetDuration("ALERT_WEBHOOK_TIMEOUT"),
+			WebhookAllowPrivateHosts: v.GetBool("ALERT_WEBHOOK_ALLOW_PRIVATE_HOSTS"),
 		},
 	}
 
