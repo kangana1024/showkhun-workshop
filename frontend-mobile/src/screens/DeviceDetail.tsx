@@ -9,6 +9,7 @@ import { StateBlock } from '../ui/StateBlock.js'
 import { deviceStatusTone } from '../ui/status.js'
 import { humanize, timeAgo } from '../ui/format.js'
 import { commandsForType, type CommandPreset } from './commands.js'
+import { DeviceCharts } from './DeviceCharts.js'
 import { useDeviceDetail } from './useDeviceDetail.js'
 
 import './devices.css'
@@ -23,6 +24,18 @@ export function DeviceDetail(props: DeviceDetailProps) {
   const { loading, error, device, sending, feedback, reload, sendCommand } =
     useDeviceDetail(props.deviceId)
   const [pending, setPending] = useState<CommandPreset | null>(null)
+  const [showCharts, setShowCharts] = useState(false)
+
+  if (showCharts && device) {
+    return (
+      <DeviceCharts
+        deviceId={device.device_id}
+        deviceType={device.type}
+        deviceName={device.name}
+        onBack={() => setShowCharts(false)}
+      />
+    )
+  }
 
   const confirmCommand = async () => {
     if (!pending) return
@@ -72,6 +85,15 @@ export function DeviceDetail(props: DeviceDetailProps) {
                   <text className='Detail__infoValue'>{device.description}</text>
                 </view>
               ) : null}
+            </Card>
+
+            <Card>
+              <Button
+                label='View readings'
+                block
+                variant='primary'
+                onTap={() => setShowCharts(true)}
+              />
             </Card>
 
             <Card>
