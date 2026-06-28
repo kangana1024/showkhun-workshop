@@ -1,0 +1,41 @@
+@import 'tailwindcss';
+
+/* Dark mode is driven by a `dark` class on <html> (set in index.html). The
+   custom variant lets Tailwind's `dark:` utilities react to that class. */
+@custom-variant dark (&:where(.dark, .dark *));
+
+/* Design tokens. Tailwind v4 reads these @theme variables to generate the
+   matching utility classes (e.g. bg-surface, text-muted). Keeping the palette
+   here means the whole console restyles from one place. */
+@theme {
+  --color-canvas: #0b0f17;
+  --color-surface: #131a26;
+  --color-surface-raised: #1b2433;
+  --color-border: #26303f;
+  --color-muted: #8b97a8;
+  --color-foreground: #e6ebf2;
+
+  --color-brand: #2dd4bf;
+  --color-brand-strong: #14b8a6;
+
+  --color-info: #38bdf8;
+  --color-success: #34d399;
+  --color-warning: #fbbf24;
+  --color-critical: #f87171;
+}
+
+html,
+body,
+#root {
+  height: 100%;
+}
+
+body {
+  margin: 0;
+  background-color: var(--color-canvas);
+  color: var(--color-foreground);
+  font-family:
+    ui-sans-serif, system-ui, -apple-system, 'Segoe UI', Roboto, Helvetica,
+    Arial, sans-serif;
+  -webkit-font-smoothing: antialiased;
+}
