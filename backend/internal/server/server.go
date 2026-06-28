@@ -19,15 +19,17 @@ import (
 )
 
 // Version is the API version string reported by the health endpoints.
-const Version = "0.3.0"
+const Version = "0.4.0"
 
 // Dependencies bundles the long-lived resources the HTTP layer needs. It is
 // assembled in main and handed to New so wiring stays in one place.
 type Dependencies struct {
-	Mongo         *database.Mongo
-	Influx        health.Checker
-	DeviceService handler.DeviceService
-	SensorHandler RouteRegistrar
+	Mongo          *database.Mongo
+	Influx         health.Checker
+	MQTT           health.Checker
+	DeviceService  handler.DeviceService
+	SensorHandler  RouteRegistrar
+	CommandHandler RouteRegistrar
 }
 
 // RouteRegistrar is anything that can mount its routes onto a router. It lets
@@ -72,6 +74,9 @@ func registerRoutes(app *fiber.App, deps Dependencies) {
 	if deps.Influx != nil {
 		h.Register("influxdb", deps.Influx)
 	}
+	if deps.MQTT != nil {
+		h.Register("mqtt", deps.MQTT)
+	}
 
 	// Liveness/readiness probe, intentionally outside the API version prefix.
 	app.Get("/healthz", h.Healthz)
@@ -86,6 +91,9 @@ func registerRoutes(app *fiber.App, deps Dependencies) {
 	}
 	if deps.SensorHandler != nil {
 		deps.SensorHandler.Register(v1)
+	}
+	if deps.CommandHandler != nil {
+		deps.CommandHandler.Register(v1)
 	}
 }
 

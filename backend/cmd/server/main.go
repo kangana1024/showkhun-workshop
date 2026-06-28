@@ -18,6 +18,7 @@ import (
 	"github.com/kangana1024/showkhun-workshop/backend/internal/database"
 	"github.com/kangana1024/showkhun-workshop/backend/internal/handler"
 	"github.com/kangana1024/showkhun-workshop/backend/internal/logger"
+	mqttx "github.com/kangana1024/showkhun-workshop/backend/internal/mqtt"
 	"github.com/kangana1024/showkhun-workshop/backend/internal/ratelimit"
 	repomongo "github.com/kangana1024/showkhun-workshop/backend/internal/repository/mongo"
 	"github.com/kangana1024/showkhun-workshop/backend/internal/server"
@@ -77,12 +78,33 @@ func main() {
 	sensorLimiter := ratelimit.New(cfg.Ingest.RateLimit, cfg.Ingest.RateWindow)
 	sensorHandler := handler.NewSensorHandler(sensorService, sensorLimiter, cfg.Ingest.MaxBatchSize)
 
-	app := server.New(cfg, log, server.Dependencies{
+	// MQTT: subscribe to device telemetry and feed it through the same ingestion
+	// path as the REST API, and publish commands back to devices.
+	var mqttClient *mqttx.Client
+	if cfg.MQTT.Enabled {
+		processor := mqttx.NewTelemetryProcessor(sensorService)
+		mqttClient = mqttx.New(cfg.MQTT, log, processor)
+		if err := mqttClient.Connect(); err != nil {
+			// Auto-reconnect is enabled, so a broker that is briefly down at boot
+			// recovers on its own; log and continue rather than crash.
+			log.Warn("initial mqtt connect failed; will keep retrying", zap.Error(err))
+		}
+	} else {
+		log.Info("mqtt disabled by configuration")
+	}
+
+	deps := server.Dependencies{
 		Mongo:         db,
 		Influx:        influx,
 		DeviceService: deviceService,
 		SensorHandler: sensorHandler,
-	})
+	}
+	if mqttClient != nil {
+		deps.MQTT = mqttClient
+		deps.CommandHandler = handler.NewCommandHandler(deviceService, mqttClient)
+	}
+
+	app := server.New(cfg, log, deps)
 
 	// Run the HTTP listener in its own goroutine so the main goroutine can wait
 	// for OS signals and orchestrate a graceful shutdown.
@@ -107,6 +129,10 @@ func main() {
 
 	if err := app.ShutdownWithContext(ctx); err != nil {
 		log.Error("graceful shutdown failed", zap.Error(err))
+	}
+
+	if mqttClient != nil {
+		mqttClient.Disconnect()
 	}
 
 	if err := db.Disconnect(ctx); err != nil {

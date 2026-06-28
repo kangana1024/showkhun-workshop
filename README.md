@@ -68,6 +68,7 @@ showkhun-workshop/
 │   │   ├── handler/              # thin HTTP handlers (device + sensor routes)
 │   │   ├── httpx/                # shared JSON error/list envelope helpers
 │   │   ├── ratelimit/            # per-device token-bucket rate limiter + tests
+│   │   ├── mqtt/                 # Paho client: telemetry subscribe + command publish + tests
 │   │   └── server/               # ประกอบ Fiber app + middleware + routes
 │   ├── Dockerfile                # multi-stage build → distroless
 │   ├── .env.example
@@ -218,6 +219,33 @@ curl -X POST http://localhost:3000/api/v1/sensors/data/batch \
 
 ---
 
+## MQTT (telemetry + commands)
+
+backend เชื่อมกับ Mosquitto ผ่าน Paho client (auto-reconnect, re-subscribe ทุกครั้ง
+ที่ต่อใหม่) โดย telemetry ที่เข้ามาทาง MQTT จะวิ่งผ่าน **ingestion path เดียวกัน**
+กับ REST API (validate กับ registry แล้วเขียนลง InfluxDB)
+
+| ทิศทาง | Topic | หมายเหตุ |
+|--------|-------|----------|
+| Device → backend | `devices/{device_id}/telemetry` | backend subscribe `devices/+/telemetry` (QoS ตาม config); device_id เอามาจาก topic เสมอ |
+| backend → Device | `devices/{device_id}/command`   | publish จาก `POST /api/v1/devices/:id/commands` |
+
+```bash
+# device ส่ง telemetry ขึ้นมา
+mosquitto_pub -h localhost -p 1883 -q 1 \
+  -t "devices/sensor-temp-001/telemetry" \
+  -m '{"fields":{"temperature":31.4,"humidity":55},"tags":{"location":"room-a"}}'
+
+# สั่ง command ไปยัง device (backend จะ publish ไป devices/sensor-temp-001/command)
+curl -X POST http://localhost:3000/api/v1/devices/<id>/commands \
+  -H 'Content-Type: application/json' \
+  -d '{"action":"reboot","payload":{"delay":5}}'
+```
+
+> ตั้ง `APP_MQTT_ENABLED=false` เพื่อรันแบบ REST-only (ไม่ต่อ broker)
+
+---
+
 ## พอร์ตที่ใช้ (Service Ports)
 
 | Service | Port | หมายเหตุ |
@@ -243,6 +271,7 @@ curl -X POST http://localhost:3000/api/v1/sensors/data/batch \
 | MongoDB Go driver | `go.mongodb.org/mongo-driver/v2` v2.7.0 |
 | Validation | `github.com/go-playground/validator/v10` v10.30.3 |
 | InfluxDB Go client | `github.com/influxdata/influxdb-client-go/v2` v2.14.0 |
+| MQTT Go client | `github.com/eclipse/paho.mqtt.golang` v1.5.1 |
 | MQTT broker | `eclipse-mosquitto:2.0.22` |
 | Time-series DB | `influxdb:2.7.12` |
 | Metrics agent | `telegraf:1.39.0` |

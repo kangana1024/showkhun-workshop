@@ -43,6 +43,9 @@ type Config struct {
 
 	// Ingest holds sensor-ingestion tunables (rate limiting, batch limits).
 	Ingest IngestConfig
+
+	// MQTT holds the MQTT broker connection settings.
+	MQTT MQTTConfig
 }
 
 // MongoConfig holds the settings used to connect to MongoDB.
@@ -102,6 +105,36 @@ type IngestConfig struct {
 	MaxBatchSize int
 }
 
+// MQTTConfig holds the settings used to connect to the MQTT broker.
+type MQTTConfig struct {
+	// Enabled toggles the MQTT subsystem. When false the broker is not dialled
+	// (useful for tests and REST-only deployments).
+	Enabled bool
+
+	// BrokerURL is the broker endpoint, e.g. tcp://localhost:1883.
+	BrokerURL string
+
+	// ClientID identifies this backend to the broker.
+	ClientID string
+
+	// Username and Password authenticate against the broker. Sourced from env;
+	// empty means anonymous (dev only).
+	Username string
+	Password string
+
+	// QoS is the quality-of-service level used for subscriptions and publishes.
+	QoS byte
+
+	// KeepAlive, ConnectTimeout and MaxReconnectInterval tune connection
+	// behaviour and the auto-reconnect backoff ceiling.
+	KeepAlive            time.Duration
+	ConnectTimeout       time.Duration
+	MaxReconnectInterval time.Duration
+
+	// PublishTimeout bounds how long a publish waits for broker acknowledgement.
+	PublishTimeout time.Duration
+}
+
 // Load reads configuration from the environment, applying sensible defaults so
 // the server can boot with zero configuration during local development.
 func Load() (*Config, error) {
@@ -158,6 +191,19 @@ func Load() (*Config, error) {
 	v.SetDefault("INGEST_RATE_WINDOW", "1m")
 	v.SetDefault("INGEST_MAX_BATCH_SIZE", 500)
 
+	// MQTT. Defaults target the local Mosquitto from docker-compose (anonymous,
+	// dev only). Supply credentials via APP_MQTT_USERNAME/PASSWORD in real use.
+	v.SetDefault("MQTT_ENABLED", true)
+	v.SetDefault("MQTT_BROKER_URL", "tcp://localhost:1883")
+	v.SetDefault("MQTT_CLIENT_ID", "showkhun-backend")
+	v.SetDefault("MQTT_USERNAME", "")
+	v.SetDefault("MQTT_PASSWORD", "")
+	v.SetDefault("MQTT_QOS", 1)
+	v.SetDefault("MQTT_KEEP_ALIVE", "30s")
+	v.SetDefault("MQTT_CONNECT_TIMEOUT", "10s")
+	v.SetDefault("MQTT_MAX_RECONNECT_INTERVAL", "2m")
+	v.SetDefault("MQTT_PUBLISH_TIMEOUT", "5s")
+
 	cfg := &Config{
 		Env:              v.GetString("ENV"),
 		Host:             v.GetString("HOST"),
@@ -188,6 +234,18 @@ func Load() (*Config, error) {
 			RateLimit:    v.GetInt("INGEST_RATE_LIMIT"),
 			RateWindow:   v.GetDuration("INGEST_RATE_WINDOW"),
 			MaxBatchSize: v.GetInt("INGEST_MAX_BATCH_SIZE"),
+		},
+		MQTT: MQTTConfig{
+			Enabled:              v.GetBool("MQTT_ENABLED"),
+			BrokerURL:            v.GetString("MQTT_BROKER_URL"),
+			ClientID:             v.GetString("MQTT_CLIENT_ID"),
+			Username:             v.GetString("MQTT_USERNAME"),
+			Password:             v.GetString("MQTT_PASSWORD"),
+			QoS:                  byte(v.GetInt("MQTT_QOS")),
+			KeepAlive:            v.GetDuration("MQTT_KEEP_ALIVE"),
+			ConnectTimeout:       v.GetDuration("MQTT_CONNECT_TIMEOUT"),
+			MaxReconnectInterval: v.GetDuration("MQTT_MAX_RECONNECT_INTERVAL"),
+			PublishTimeout:       v.GetDuration("MQTT_PUBLISH_TIMEOUT"),
 		},
 	}
 
@@ -238,6 +296,14 @@ func (c *Config) validate() error {
 	}
 	if c.Ingest.MaxBatchSize < 1 {
 		return fmt.Errorf("ingest max batch size must be positive, got %d", c.Ingest.MaxBatchSize)
+	}
+	if c.MQTT.Enabled {
+		if strings.TrimSpace(c.MQTT.BrokerURL) == "" {
+			return fmt.Errorf("mqtt broker URL must not be empty when MQTT is enabled")
+		}
+		if c.MQTT.QoS > 2 {
+			return fmt.Errorf("mqtt QoS must be 0, 1 or 2, got %d", c.MQTT.QoS)
+		}
 	}
 	return nil
 }
