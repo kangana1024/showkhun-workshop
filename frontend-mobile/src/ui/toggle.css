@@ -1,0 +1,27 @@
+.Toggle {
+  width: 48px;
+  height: 28px;
+  border-radius: 999px;
+  background-color: var(--color-neutral-soft);
+  padding: 2px;
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  justify-content: flex-start;
+}
+
+.Toggle--on {
+  background-color: var(--color-primary);
+  justify-content: flex-end;
+}
+
+.Toggle--disabled {
+  opacity: 0.5;
+}
+
+.Toggle__knob {
+  width: 24px;
+  height: 24px;
+  border-radius: 999px;
+  background-color: var(--color-surface);
+}
