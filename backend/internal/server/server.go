@@ -19,7 +19,7 @@ import (
 )
 
 // Version is the API version string reported by the health endpoints.
-const Version = "0.5.0"
+const Version = "0.6.0"
 
 // Dependencies bundles the long-lived resources the HTTP layer needs. It is
 // assembled in main and handed to New so wiring stays in one place.
@@ -29,6 +29,7 @@ type Dependencies struct {
 	MQTT           health.Checker
 	DeviceService  handler.DeviceService
 	SensorHandler  RouteRegistrar
+	ReadingHandler RouteRegistrar
 	CommandHandler RouteRegistrar
 	WSHandler      RouteRegistrar
 }
@@ -92,6 +93,9 @@ func registerRoutes(app *fiber.App, deps Dependencies) {
 	}
 	if deps.SensorHandler != nil {
 		deps.SensorHandler.Register(v1)
+	}
+	if deps.ReadingHandler != nil {
+		deps.ReadingHandler.Register(v1)
 	}
 	if deps.CommandHandler != nil {
 		deps.CommandHandler.Register(v1)

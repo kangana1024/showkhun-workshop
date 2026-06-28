@@ -90,6 +90,32 @@ type InfluxConfig struct {
 
 	// WriteTimeout bounds the HTTP request issued for a single write.
 	WriteTimeout time.Duration
+
+	// QueryTimeout bounds a single Flux read query.
+	QueryTimeout time.Duration
+
+	// MaxQueryRange caps how far back a read query may look. A request asking for
+	// a wider range is rejected so a single caller cannot trigger an unbounded,
+	// expensive Flux scan.
+	MaxQueryRange time.Duration
+
+	// MaxQueryPoints caps the number of rows a read query may return, bounding
+	// response size and server-side work.
+	MaxQueryPoints int
+
+	// EnsureBuckets toggles the startup routine that creates/aligns the storage
+	// buckets and their retention. Disable it when the token lacks the privileges
+	// to manage buckets (e.g. a read-only deployment).
+	EnsureBuckets bool
+
+	// DownsampleBucket is the (optional) bucket downsampled aggregates are stored
+	// in; it is created with a longer retention than the raw bucket.
+	DownsampleBucket string
+
+	// RawRetention and DownsampleRetention are the retention periods applied to
+	// the raw and downsampled buckets respectively when EnsureBuckets is on.
+	RawRetention        time.Duration
+	DownsampleRetention time.Duration
 }
 
 // IngestConfig holds sensor-ingestion tunables.
@@ -185,6 +211,15 @@ func Load() (*Config, error) {
 	v.SetDefault("INFLUX_BUCKET", "iot_workshop")
 	v.SetDefault("INFLUX_MEASUREMENT", "sensor_data")
 	v.SetDefault("INFLUX_WRITE_TIMEOUT", "5s")
+	v.SetDefault("INFLUX_QUERY_TIMEOUT", "15s")
+	// Range/retention durations use Go duration syntax (no "d" suffix), so days
+	// are expressed in hours: 90d=2160h, 30d=720h, 365d=8760h.
+	v.SetDefault("INFLUX_MAX_QUERY_RANGE", "2160h")
+	v.SetDefault("INFLUX_MAX_QUERY_POINTS", 10000)
+	v.SetDefault("INFLUX_ENSURE_BUCKETS", true)
+	v.SetDefault("INFLUX_DOWNSAMPLE_BUCKET", "iot_workshop_downsampled")
+	v.SetDefault("INFLUX_RAW_RETENTION", "720h")
+	v.SetDefault("INFLUX_DOWNSAMPLE_RETENTION", "8760h")
 
 	// Ingestion tunables.
 	v.SetDefault("INGEST_RATE_LIMIT", 120)
@@ -223,12 +258,19 @@ func Load() (*Config, error) {
 			OperationTimeout:       v.GetDuration("MONGO_OPERATION_TIMEOUT"),
 		},
 		Influx: InfluxConfig{
-			URL:          v.GetString("INFLUX_URL"),
-			Token:        v.GetString("INFLUX_TOKEN"),
-			Org:          v.GetString("INFLUX_ORG"),
-			Bucket:       v.GetString("INFLUX_BUCKET"),
-			Measurement:  v.GetString("INFLUX_MEASUREMENT"),
-			WriteTimeout: v.GetDuration("INFLUX_WRITE_TIMEOUT"),
+			URL:                 v.GetString("INFLUX_URL"),
+			Token:               v.GetString("INFLUX_TOKEN"),
+			Org:                 v.GetString("INFLUX_ORG"),
+			Bucket:              v.GetString("INFLUX_BUCKET"),
+			Measurement:         v.GetString("INFLUX_MEASUREMENT"),
+			WriteTimeout:        v.GetDuration("INFLUX_WRITE_TIMEOUT"),
+			QueryTimeout:        v.GetDuration("INFLUX_QUERY_TIMEOUT"),
+			MaxQueryRange:       v.GetDuration("INFLUX_MAX_QUERY_RANGE"),
+			MaxQueryPoints:      v.GetInt("INFLUX_MAX_QUERY_POINTS"),
+			EnsureBuckets:       v.GetBool("INFLUX_ENSURE_BUCKETS"),
+			DownsampleBucket:    v.GetString("INFLUX_DOWNSAMPLE_BUCKET"),
+			RawRetention:        v.GetDuration("INFLUX_RAW_RETENTION"),
+			DownsampleRetention: v.GetDuration("INFLUX_DOWNSAMPLE_RETENTION"),
 		},
 		Ingest: IngestConfig{
 			RateLimit:    v.GetInt("INGEST_RATE_LIMIT"),
@@ -287,6 +329,15 @@ func (c *Config) validate() error {
 	}
 	if strings.TrimSpace(c.Influx.Bucket) == "" {
 		return fmt.Errorf("influx bucket must not be empty")
+	}
+	if c.Influx.QueryTimeout <= 0 {
+		return fmt.Errorf("influx query timeout must be positive, got %s", c.Influx.QueryTimeout)
+	}
+	if c.Influx.MaxQueryRange <= 0 {
+		return fmt.Errorf("influx max query range must be positive, got %s", c.Influx.MaxQueryRange)
+	}
+	if c.Influx.MaxQueryPoints < 1 {
+		return fmt.Errorf("influx max query points must be positive, got %d", c.Influx.MaxQueryPoints)
 	}
 	if c.Ingest.RateLimit < 1 {
 		return fmt.Errorf("ingest rate limit must be positive, got %d", c.Ingest.RateLimit)

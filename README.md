@@ -220,6 +220,47 @@ curl -X POST http://localhost:3000/api/v1/sensors/data/batch \
 
 ---
 
+## Sensor Query API (InfluxDB → REST)
+
+อ่าน time-series กลับออกมาผ่าน Flux query API ของ InfluxDB 2.x ทุก query ถูก
+**bound** ด้วย ceiling จาก config (ช่วงเวลามองย้อนหลังสูงสุด, จำนวน row สูงสุด)
+และทุก identifier (device_id, field, measurement, bucket) ถูกส่งเป็น **Flux
+query parameter** ไม่เคย interpolate ลงใน query string โดยตรง — กัน Flux injection
+
+| Method | Path | ทำอะไร |
+|--------|------|--------|
+| `GET` | `/api/v1/devices/:id/readings` | อ่าน readings ของ device หนึ่งตัว (`:id` = device_id) — validate กับ registry ก่อน |
+| `GET` | `/api/v1/sensors/query`        | query แบบ generic ทั้ง bucket (filter ด้วย `device_id`/`field` ได้) |
+
+Query parameters: `range` (เช่น `24h`, `7d`→ใช้ `168h`; default = max range,
+clamp ที่ `APP_INFLUX_MAX_QUERY_RANGE`), `window` (เปิด downsampling เป็น bucket
+เวลาเท่าๆ กัน), `aggregate` (`mean|max|min|sum|last|first|count` — ต้องมี `window`),
+`field`, `device_id` (เฉพาะ `/sensors/query`), `measurement`, `limit`
+(clamp ที่ `APP_INFLUX_MAX_QUERY_POINTS`), `source` (`downsampled` เพื่ออ่านจาก
+bucket aggregate; ค่าอื่นใช้ raw bucket — เลือก bucket ตามอำเภอใจไม่ได้)
+
+```bash
+# readings ดิบของ device ย้อนหลัง 6 ชั่วโมง
+curl "http://localhost:3000/api/v1/devices/sensor-temp-001/readings?range=6h&field=temperature&limit=200"
+
+# downsample ค่าเฉลี่ยรายชั่วโมง 24 ชั่วโมงล่าสุด
+curl "http://localhost:3000/api/v1/devices/sensor-temp-001/readings?range=24h&window=1h&aggregate=mean"
+
+# generic query ทั้ง measurement
+curl "http://localhost:3000/api/v1/sensors/query?range=1h&device_id=sensor-temp-001"
+```
+
+response: `{"data":[{"time","field","value","tags":{...}}, ...],"meta":{...}}`
+โดย `meta` echo ค่าที่ถูก clamp จริง (range/window/limit) กลับมาให้เห็น
+
+> backend สร้าง bucket + retention ให้อัตโนมัติตอน startup (raw bucket
+> `APP_INFLUX_BUCKET` retention `APP_INFLUX_RAW_RETENTION`, downsample bucket
+> `APP_INFLUX_DOWNSAMPLE_BUCKET` retention `APP_INFLUX_DOWNSAMPLE_RETENTION`) —
+> ปิดได้ด้วย `APP_INFLUX_ENSURE_BUCKETS=false` ถ้า token เป็น read-only
+> ส่วน `/healthz` ตรวจ readiness ของ InfluxDB (ตอบ 503 ถ้าต่อไม่ได้)
+
+---
+
 ## MQTT (telemetry + commands)
 
 backend เชื่อมกับ Mosquitto ผ่าน Paho client (auto-reconnect, re-subscribe ทุกครั้ง
