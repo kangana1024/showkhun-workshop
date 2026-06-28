@@ -1,0 +1,74 @@
+/* Theme tokens. The active palette is selected by a `data-theme` attribute on
+ * the page root (`light` or `dark`), set by the ThemeProvider. Components read
+ * only the semantic variables below, never raw colors, so a single switch
+ * re-skins the whole app. */
+
+page,
+:root {
+  --space-1: 4px;
+  --space-2: 8px;
+  --space-3: 12px;
+  --space-4: 16px;
+  --space-5: 24px;
+  --space-6: 32px;
+
+  --radius-sm: 8px;
+  --radius-md: 12px;
+  --radius-lg: 20px;
+
+  --font-xs: 12px;
+  --font-sm: 14px;
+  --font-md: 16px;
+  --font-lg: 20px;
+  --font-xl: 28px;
+}
+
+/* Light (default). */
+page,
+[data-theme='light'] {
+  --color-bg: #f4f6fb;
+  --color-surface: #ffffff;
+  --color-surface-2: #eef1f7;
+  --color-border: #dfe3ec;
+  --color-text: #16202e;
+  --color-text-muted: #5d6b7e;
+  --color-primary: #2f6df6;
+  --color-primary-text: #ffffff;
+  --color-on-primary-soft: #2f6df6;
+  --color-primary-soft: #e6efff;
+
+  --color-success: #1f9d57;
+  --color-success-soft: #e2f5ea;
+  --color-warning: #c8810a;
+  --color-warning-soft: #fcf0d8;
+  --color-danger: #d23b3b;
+  --color-danger-soft: #fbe5e5;
+  --color-info: #2f6df6;
+  --color-info-soft: #e6efff;
+  --color-neutral: #5d6b7e;
+  --color-neutral-soft: #e7ebf2;
+}
+
+[data-theme='dark'] {
+  --color-bg: #0d1320;
+  --color-surface: #161f30;
+  --color-surface-2: #1f2a3d;
+  --color-border: #2a3548;
+  --color-text: #eef2f8;
+  --color-text-muted: #9aa7bb;
+  --color-primary: #5b8dff;
+  --color-primary-text: #0d1320;
+  --color-on-primary-soft: #aac3ff;
+  --color-primary-soft: #1c2c4d;
+
+  --color-success: #46c483;
+  --color-success-soft: #14302200;
+  --color-warning: #f0b54e;
+  --color-warning-soft: #3a2e12;
+  --color-danger: #f06b6b;
+  --color-danger-soft: #3a1d1d;
+  --color-info: #5b8dff;
+  --color-info-soft: #1c2c4d;
+  --color-neutral: #9aa7bb;
+  --color-neutral-soft: #232f43;
+}

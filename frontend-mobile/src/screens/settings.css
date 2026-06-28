@@ -1,0 +1,18 @@
+.Settings__row {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  margin-top: var(--space-2);
+}
+
+.Settings__rowLabel {
+  font-size: var(--font-sm);
+  font-weight: 600;
+  color: var(--color-text-muted);
+}
+
+.Settings__value {
+  font-size: var(--font-md);
+  color: var(--color-text);
+  margin-top: var(--space-2);
+}
