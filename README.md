@@ -69,6 +69,7 @@ showkhun-workshop/
 │   │   ├── httpx/                # shared JSON error/list envelope helpers
 │   │   ├── ratelimit/            # per-device token-bucket rate limiter + tests
 │   │   ├── mqtt/                 # Paho client: telemetry subscribe + command publish + tests
+│   │   ├── ws/                   # WebSocket hub (rooms, fan-out, heartbeat) + tests
 │   │   └── server/               # ประกอบ Fiber app + middleware + routes
 │   ├── Dockerfile                # multi-stage build → distroless
 │   ├── .env.example
@@ -246,11 +247,40 @@ curl -X POST http://localhost:3000/api/v1/devices/<id>/commands \
 
 ---
 
+## WebSocket (live fan-out)
+
+client เปิด WebSocket ไปที่ `ws://<host>/api/v1/ws` แล้ว subscribe เป็น "room"
+ต่อ device หรือ group เมื่อมี sensor data ใหม่เข้าระบบ (ผ่าน REST หรือ MQTT)
+backend จะ fan-out ข้อความ `sensor_data` ไปยังทุก client ที่ subscribe room นั้น
+
+- **rooms:** `device:{device_id}` หรือ `group:{group_id}` (จำกัด prefix เพื่อความ
+  ปลอดภัย client subscribe room ภายในเองไม่ได้)
+- **hub pattern:** goroutine เดียวเป็นเจ้าของ state ทั้งหมด (รายชื่อ client + room);
+  client ที่ช้าจน buffer เต็มจะถูกตัดทิ้งเพื่อไม่ให้ block การ fan-out คนอื่น
+- **heartbeat:** server ส่ง ping เป็นระยะและตัด connection ถ้าไม่ได้ pong กลับภายใน timeout
+
+ข้อความที่ client ส่งเพื่อจัดการ subscription (JSON):
+
+```json
+{ "action": "subscribe",   "room": "device:sensor-temp-001" }
+{ "action": "unsubscribe", "room": "group:<group_id>" }
+```
+
+ข้อความที่ server ส่งออก (broadcast):
+
+```json
+{ "type": "sensor_data", "room": "device:sensor-temp-001",
+  "payload": { "device_id": "sensor-temp-001", "fields": {"temperature":27.7},
+               "timestamp": "2026-..." } }
+```
+
+---
+
 ## พอร์ตที่ใช้ (Service Ports)
 
 | Service | Port | หมายเหตุ |
 |---------|------|----------|
-| Backend API | `3000` | REST + (WebSocket ในอนาคต) |
+| Backend API | `3000` | REST + WebSocket (`/api/v1/ws`) |
 | MongoDB | `27017` | |
 | Mosquitto (MQTT) | `1883` | + WebSocket ที่ `9001` |
 | InfluxDB | `8086` | UI + HTTP API |
@@ -272,6 +302,7 @@ curl -X POST http://localhost:3000/api/v1/devices/<id>/commands \
 | Validation | `github.com/go-playground/validator/v10` v10.30.3 |
 | InfluxDB Go client | `github.com/influxdata/influxdb-client-go/v2` v2.14.0 |
 | MQTT Go client | `github.com/eclipse/paho.mqtt.golang` v1.5.1 |
+| WebSocket (Fiber) | `github.com/gofiber/contrib/websocket` v1.3.4 |
 | MQTT broker | `eclipse-mosquitto:2.0.22` |
 | Time-series DB | `influxdb:2.7.12` |
 | Metrics agent | `telegraf:1.39.0` |

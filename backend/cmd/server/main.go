@@ -23,6 +23,7 @@ import (
 	repomongo "github.com/kangana1024/showkhun-workshop/backend/internal/repository/mongo"
 	"github.com/kangana1024/showkhun-workshop/backend/internal/server"
 	"github.com/kangana1024/showkhun-workshop/backend/internal/service"
+	"github.com/kangana1024/showkhun-workshop/backend/internal/ws"
 
 	"go.uber.org/zap"
 )
@@ -74,7 +75,12 @@ func main() {
 		zap.String("bucket", cfg.Influx.Bucket),
 	)
 
-	sensorService := service.NewSensorService(deviceRepo, influx, cfg.Influx.Measurement)
+	// WebSocket hub fans live sensor data out to subscribed clients. It runs on
+	// its own goroutine and is wired into the ingestion service as a broadcaster.
+	hub := ws.NewHub(log)
+	go hub.Run()
+
+	sensorService := service.NewSensorService(deviceRepo, influx, hub, cfg.Influx.Measurement)
 	sensorLimiter := ratelimit.New(cfg.Ingest.RateLimit, cfg.Ingest.RateWindow)
 	sensorHandler := handler.NewSensorHandler(sensorService, sensorLimiter, cfg.Ingest.MaxBatchSize)
 
@@ -98,6 +104,7 @@ func main() {
 		Influx:        influx,
 		DeviceService: deviceService,
 		SensorHandler: sensorHandler,
+		WSHandler:     handler.NewWSHandler(hub, log),
 	}
 	if mqttClient != nil {
 		deps.MQTT = mqttClient
@@ -134,6 +141,8 @@ func main() {
 	if mqttClient != nil {
 		mqttClient.Disconnect()
 	}
+
+	hub.Stop()
 
 	if err := db.Disconnect(ctx); err != nil {
 		log.Error("failed to disconnect from mongodb", zap.Error(err))
