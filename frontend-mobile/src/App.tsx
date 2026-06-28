@@ -8,6 +8,10 @@ import { AlertsScreen } from './screens/AlertsScreen.js'
 import { DashboardScreen } from './screens/DashboardScreen.js'
 import { DevicesScreen } from './screens/DevicesScreen.js'
 import { SettingsScreen } from './screens/SettingsScreen.js'
+import {
+  NotificationPrefsContext,
+  useNotificationPrefsState,
+} from './screens/notificationPrefs.js'
 import { ThemeProvider } from './theme/ThemeProvider.js'
 
 function ActiveScreen(props: { tab: TabKey }) {
@@ -27,15 +31,18 @@ function ActiveScreen(props: { tab: TabKey }) {
 
 export function App() {
   const [tab, setTab] = useState<TabKey>('dashboard')
+  const prefs = useNotificationPrefsState()
 
   return (
     <ThemeProvider initial='light'>
-      <view className='AppShell'>
-        <view className='AppShell__content'>
-          <ActiveScreen tab={tab} />
+      <NotificationPrefsContext.Provider value={prefs}>
+        <view className='AppShell'>
+          <view className='AppShell__content'>
+            <ActiveScreen tab={tab} />
+          </view>
+          <TabBar active={tab} onChange={setTab} />
         </view>
-        <TabBar active={tab} onChange={setTab} />
-      </view>
+      </NotificationPrefsContext.Provider>
     </ThemeProvider>
   )
 }
