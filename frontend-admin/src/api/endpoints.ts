@@ -1,12 +1,17 @@
 import { request, type QueryParams } from './client'
 import type {
   AlertRule,
+  BulkCreateResult,
+  CreateAlertRuleRequest,
+  CreateDeviceRequest,
   DataEnvelope,
   Device,
   DeviceStatus,
   ListEnvelope,
   Pagination,
   ReadingsEnvelope,
+  UpdateAlertRuleRequest,
+  UpdateDeviceRequest,
 } from './types'
 
 // Param interfaces extend QueryParams so they structurally satisfy the client's
@@ -62,6 +67,49 @@ export const api = {
     return env.data
   },
 
+  async createDevice(body: CreateDeviceRequest): Promise<Device> {
+    const env = await request<DataEnvelope<Device>>('/devices', {
+      method: 'POST',
+      body,
+    })
+    return env.data
+  },
+
+  async updateDevice(id: string, body: UpdateDeviceRequest): Promise<Device> {
+    const env = await request<DataEnvelope<Device>>(
+      `/devices/${encodeURIComponent(id)}`,
+      { method: 'PUT', body },
+    )
+    return env.data
+  },
+
+  async updateDeviceStatus(
+    id: string,
+    status: DeviceStatus,
+  ): Promise<Device> {
+    const env = await request<DataEnvelope<Device>>(
+      `/devices/${encodeURIComponent(id)}/status`,
+      { method: 'PATCH', body: { status } },
+    )
+    return env.data
+  },
+
+  async deleteDevice(id: string): Promise<void> {
+    await request<void>(`/devices/${encodeURIComponent(id)}`, {
+      method: 'DELETE',
+    })
+  },
+
+  async bulkCreateDevices(
+    devices: CreateDeviceRequest[],
+  ): Promise<BulkCreateResult> {
+    const env = await request<DataEnvelope<BulkCreateResult>>(
+      '/devices/bulk',
+      { method: 'POST', body: devices },
+    )
+    return env.data
+  },
+
   async getReadings(
     deviceId: string,
     params: ReadingsParams = {},
@@ -90,5 +138,30 @@ export const api = {
       { signal },
     )
     return env.data
+  },
+
+  async createAlertRule(body: CreateAlertRuleRequest): Promise<AlertRule> {
+    const env = await request<DataEnvelope<AlertRule>>('/alert-rules', {
+      method: 'POST',
+      body,
+    })
+    return env.data
+  },
+
+  async updateAlertRule(
+    id: string,
+    body: UpdateAlertRuleRequest,
+  ): Promise<AlertRule> {
+    const env = await request<DataEnvelope<AlertRule>>(
+      `/alert-rules/${encodeURIComponent(id)}`,
+      { method: 'PUT', body },
+    )
+    return env.data
+  },
+
+  async deleteAlertRule(id: string): Promise<void> {
+    await request<void>(`/alert-rules/${encodeURIComponent(id)}`, {
+      method: 'DELETE',
+    })
   },
 }

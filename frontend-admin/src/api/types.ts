@@ -145,6 +145,75 @@ export interface ApiErrorBody {
   }
 }
 
+// --- Mutation payloads (match backend/internal/model request structs) -------
+
+// CreateDeviceRequest mirrors model.CreateDeviceRequest.
+export interface CreateDeviceRequest {
+  device_id: string
+  name: string
+  description?: string
+  type: DeviceType
+  group_id?: string
+  location?: Location
+  tags?: string[]
+  enabled?: boolean
+}
+
+// UpdateDeviceRequest mirrors model.UpdateDeviceRequest (all fields optional).
+export interface UpdateDeviceRequest {
+  name?: string
+  description?: string
+  type?: DeviceType
+  status?: DeviceStatus
+  group_id?: string
+  location?: Location
+  tags?: string[]
+  enabled?: boolean
+}
+
+export interface UpdateDeviceStatusRequest {
+  status: DeviceStatus
+}
+
+export interface BulkCreateResult {
+  inserted: number
+  requested: number
+}
+
+// AlertConditionRequest mirrors model.AlertConditionRequest.
+export interface AlertConditionRequest {
+  metric?: string
+  operator?: AlertOperator
+  value?: number
+  duration_seconds?: number
+  offline_after_seconds?: number
+  zscore_threshold?: number
+}
+
+// CreateAlertRuleRequest mirrors model.CreateAlertRuleRequest.
+export interface CreateAlertRuleRequest {
+  name: string
+  description?: string
+  type: AlertRuleType
+  condition: AlertConditionRequest
+  severity: AlertSeverity
+  device_id?: string
+  cooldown_seconds?: number
+  enabled?: boolean
+}
+
+// UpdateAlertRuleRequest mirrors model.UpdateAlertRuleRequest.
+export interface UpdateAlertRuleRequest {
+  name?: string
+  description?: string
+  type?: AlertRuleType
+  condition?: AlertConditionRequest
+  severity?: AlertSeverity
+  device_id?: string
+  cooldown_seconds?: number
+  enabled?: boolean
+}
+
 // LiveReading is the payload carried by a `sensor_data` WebSocket message
 // (backend/internal/service/sensor.go).
 export interface LiveReading {
