@@ -1,0 +1,43 @@
+# --- Environment & secrets ---
+.env
+.env.local
+*.env
+!.env.example
+
+# --- Go ---
+# Compiled binaries / output
+/backend/bin/
+/backend/server
+/backend/tmp/
+*.exe
+*.exe~
+*.test
+*.out
+# go workspace file
+go.work
+go.work.sum
+# air hot-reload build cache
+.air.toml.local
+
+# --- Node / frontend (added in later steps) ---
+node_modules/
+dist/
+build/
+.pnpm-store/
+.npm/
+.yarn/
+*.tsbuildinfo
+
+# --- Logs ---
+*.log
+logs/
+
+# --- Docker / data volumes ---
+infra/data/
+
+# --- Editors / OS ---
+.idea/
+.vscode/
+*.swp
+.DS_Store
+Thumbs.db

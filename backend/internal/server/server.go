@@ -1,0 +1,87 @@
+// Package server wires together the Fiber application: middleware, error
+// handling and route registration.
+package server
+
+import (
+	"errors"
+
+	"github.com/kangana1024/showkhun-workshop/backend/internal/config"
+	"github.com/kangana1024/showkhun-workshop/backend/internal/health"
+	appmw "github.com/kangana1024/showkhun-workshop/backend/internal/middleware"
+
+	"github.com/gofiber/fiber/v2"
+	"github.com/gofiber/fiber/v2/middleware/cors"
+	"github.com/gofiber/fiber/v2/middleware/recover"
+	"github.com/gofiber/fiber/v2/middleware/requestid"
+	"go.uber.org/zap"
+)
+
+// Version is the API version string reported by the health endpoints.
+const Version = "0.1.0"
+
+// New builds a fully configured Fiber application ready to be served.
+func New(cfg *config.Config, log *zap.Logger) *fiber.App {
+	app := fiber.New(fiber.Config{
+		AppName:      "showkhun-iot-platform",
+		ReadTimeout:  cfg.ReadTimeout,
+		WriteTimeout: cfg.WriteTimeout,
+		// DisableStartupMessage keeps logs clean; startup is logged via zap.
+		DisableStartupMessage: true,
+		ErrorHandler:          errorHandler(log),
+	})
+
+	// Global middleware. Order matters: recover first so panics anywhere down
+	// the chain are converted to errors, then request id, then logging, then CORS.
+	app.Use(recover.New())
+	app.Use(requestid.New())
+	app.Use(appmw.ZapLogger(log))
+	app.Use(cors.New(cors.Config{
+		AllowOrigins: cfg.CORSAllowOrigins,
+		AllowMethods: "GET,POST,PUT,PATCH,DELETE,OPTIONS",
+		AllowHeaders: "Origin,Content-Type,Accept,Authorization",
+	}))
+
+	registerRoutes(app)
+	return app
+}
+
+// registerRoutes mounts the health endpoints and the versioned API group.
+func registerRoutes(app *fiber.App) {
+	h := health.NewHandler("showkhun-iot-platform", Version)
+
+	// Liveness probe, intentionally outside the API version prefix.
+	app.Get("/healthz", h.Healthz)
+
+	// Versioned API surface. Feature handlers (devices, sensors, auth, ...) are
+	// added under this group in later workshop steps.
+	v1 := app.Group("/api/v1")
+	v1.Get("/ping", h.Ping)
+}
+
+// errorHandler renders unhandled errors as a consistent JSON envelope and logs
+// any 5xx responses for observability.
+func errorHandler(log *zap.Logger) fiber.ErrorHandler {
+	return func(c *fiber.Ctx, err error) error {
+		code := fiber.StatusInternalServerError
+
+		var fe *fiber.Error
+		if errors.As(err, &fe) {
+			code = fe.Code
+		}
+
+		if code >= fiber.StatusInternalServerError {
+			log.Error("unhandled error",
+				zap.Int("status", code),
+				zap.String("path", c.Path()),
+				zap.Error(err),
+			)
+		}
+
+		return c.Status(code).JSON(fiber.Map{
+			"error": fiber.Map{
+				"code":    code,
+				"message": err.Error(),
+			},
+		})
+	}
+}

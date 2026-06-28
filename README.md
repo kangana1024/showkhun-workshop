@@ -1,0 +1,208 @@
+# Showkhun IoT Platform — Workshop Monorepo
+
+แพลตฟอร์ม IoT แบบครบวงจร (end-to-end) สำหรับ workshop — ตั้งแต่ sensor ส่งข้อมูลขึ้นมา
+ผ่าน MQTT, ประมวลผลและจัดเก็บด้วย backend Go + Fiber, เก็บ time-series ใน InfluxDB,
+ไปจนถึง mobile app และ admin panel
+
+repository นี้เป็น **monorepo** เพื่อให้เห็นภาพรวมทั้งระบบในที่เดียว เปิด editor ครั้งเดียว
+เห็นทุก service โดยใน step แรกนี้เราวาง **foundation** ของระบบ ได้แก่ backend skeleton
+(Go + Fiber) และ infrastructure (MongoDB, Mosquitto, InfluxDB, Telegraf) ที่รันได้จริง
+
+---
+
+## สถาปัตยกรรม (Architecture)
+
+ระบบออกแบบเป็นแบบ **Event-Driven** มี service หลักดังนี้
+
+```
+  ┌──────────┐   MQTT    ┌────────────┐         ┌──────────────────────┐
+  │ Devices   │──────────▶│ Mosquitto  │────────▶│  Backend (Go + Fiber) │
+  │ (Sensors) │  1883     │  (Broker)  │         │  - REST API           │
+  └──────────┘            └─────┬──────┘         │  - MQTT handler       │
+        ▲                       │                │  - WebSocket hub      │
+        │ command               │                └──────────┬───────────┘
+        │                       ▼ subscribe                  │
+        │                 ┌────────────┐                     │ CRUD
+        │                 │  Telegraf  │                     ▼
+        │                 └─────┬──────┘            ┌──────────────────┐
+        │                       │ write             │     MongoDB       │
+        │                       ▼                   │ (device registry, │
+        │                 ┌────────────┐            │  users, configs)  │
+        │                 │  InfluxDB  │            └──────────────────┘
+        │                 │(time-series)│
+        │                 └────────────┘
+        │                       │ query
+        └───────────────────────┴─────────────▶  Frontend (mobile + admin)
+```
+
+| ส่วนประกอบ | หน้าที่ |
+|-----------|---------|
+| **Backend (Go + Fiber)** | REST API, WebSocket hub, MQTT handler, business logic |
+| **MongoDB** | Device registry, users, device groups, alert rules, command log |
+| **Mosquitto (MQTT)** | Message broker สำหรับ device ↔ cloud (pub/sub) |
+| **InfluxDB** | จัดเก็บ time-series ของ sensor telemetry |
+| **Telegraf** | Agent ดูดข้อมูลจาก MQTT → เขียนลง InfluxDB |
+
+รายละเอียด data flow / communication patterns (REST vs MQTT vs WebSocket) จะถูกขยาย
+ในแต่ละ step ของ workshop
+
+---
+
+## โครงสร้างโปรเจกต์ (Project Structure)
+
+```
+showkhun-workshop/
+├── backend/                      # Go + Fiber API server
+│   ├── cmd/
+│   │   └── server/               # main entry point + graceful shutdown
+│   ├── internal/
+│   │   ├── config/               # โหลด config จาก env ด้วย Viper
+│   │   ├── logger/               # zap structured logger
+│   │   ├── middleware/           # request logger (zap)
+│   │   ├── health/               # /healthz และ /api/v1/ping
+│   │   └── server/               # ประกอบ Fiber app + middleware + routes
+│   ├── Dockerfile                # multi-stage build → distroless
+│   ├── .env.example
+│   ├── go.mod
+│   └── go.sum
+├── infra/                        # Infrastructure (development)
+│   ├── docker-compose.yml        # MongoDB, Mosquitto, InfluxDB, Telegraf
+│   ├── mosquitto/mosquitto.conf  # broker config (anonymous, dev only)
+│   ├── telegraf/telegraf.conf    # MQTT consumer → InfluxDB v2
+│   └── .env.example
+├── Makefile                      # คำสั่งสำหรับงานที่ใช้บ่อย
+├── .gitignore
+└── README.md
+```
+
+---
+
+## สิ่งที่ต้องมีก่อน (Prerequisites)
+
+| เครื่องมือ | เวอร์ชันที่ใช้ทดสอบ |
+|-----------|--------------------|
+| Go        | 1.26.x (โมดูลกำหนด `go 1.24`) |
+| Docker    | 29.x |
+| Docker Compose | v5.x (`docker compose`) |
+
+> หมายเหตุ: backend ใช้ Go module directive `go 1.24` ซึ่งทำงานได้กับ Go 1.24 ขึ้นไป
+
+---
+
+## เริ่มใช้งาน (Getting Started)
+
+### 1. เตรียม environment variables
+
+```bash
+cp infra/.env.example infra/.env
+cp backend/.env.example backend/.env
+```
+
+ปรับค่าใน `infra/.env` และ `backend/.env` ตามต้องการ (ค่า default ใช้ได้เลยสำหรับ local)
+
+### 2. รัน infrastructure แล้วตามด้วย backend
+
+```bash
+make up      # docker compose up -d (MongoDB, Mosquitto, InfluxDB, Telegraf)
+make run     # รัน Go API server ที่ http://localhost:3000
+```
+
+ทดสอบว่า server ทำงาน
+
+```bash
+curl http://localhost:3000/healthz
+# {"status":"ok","service":"showkhun-iot-platform","version":"0.1.0", ...}
+
+curl http://localhost:3000/api/v1/ping
+# {"message":"pong","service":"showkhun-iot-platform", ...}
+```
+
+ปิด infrastructure เมื่อใช้งานเสร็จ
+
+```bash
+make down
+```
+
+### คำสั่ง Makefile ที่มีให้
+
+| คำสั่ง | ทำอะไร |
+|--------|--------|
+| `make up`     | start infrastructure stack |
+| `make down`   | stop และลบ stack |
+| `make logs`   | tail logs ของทุก service |
+| `make ps`     | ดูสถานะ container |
+| `make config` | validate / render docker compose config |
+| `make run`    | รัน backend API server |
+| `make build`  | compile backend |
+| `make tidy`   | `go mod tidy` |
+| `make test`   | รัน backend tests |
+| `make vet`    | `go vet` |
+| `make fmt`    | จัด format โค้ด |
+
+---
+
+## พอร์ตที่ใช้ (Service Ports)
+
+| Service | Port | หมายเหตุ |
+|---------|------|----------|
+| Backend API | `3000` | REST + (WebSocket ในอนาคต) |
+| MongoDB | `27017` | |
+| Mosquitto (MQTT) | `1883` | + WebSocket ที่ `9001` |
+| InfluxDB | `8086` | UI + HTTP API |
+
+---
+
+## เวอร์ชันของ Tech Stack (Pinned Versions)
+
+ทุก dependency และ image ถูก pin เวอร์ชันไว้เพื่อให้ workshop ทำซ้ำได้เหมือนกันทุกเครื่อง
+
+| ส่วนประกอบ | เวอร์ชัน |
+|-----------|----------|
+| Go (toolchain) | 1.26.4 (module `go 1.24`) |
+| Fiber | `github.com/gofiber/fiber/v2` v2.52.13 |
+| Logger | `go.uber.org/zap` v1.28.0 |
+| Config | `github.com/spf13/viper` v1.21.0 |
+| MongoDB server | `mongo:8.0.16` (8.0 LTS) |
+| MongoDB Go driver | `go.mongodb.org/mongo-driver/v2` v2.7.0 *(ใช้ใน step ถัดไป)* |
+| MQTT broker | `eclipse-mosquitto:2.0.22` |
+| Time-series DB | `influxdb:2.7.12` |
+| Metrics agent | `telegraf:1.39.0` |
+
+### ทำไมเลือก InfluxDB 2.7 (ไม่ใช่ InfluxDB 3)
+
+เราเลือก **InfluxDB 2.7** สำหรับ workshop ด้วยเหตุผลดังนี้
+
+- **มี UI / Token / Org / Bucket ในตัว** — provisioning ผ่าน `DOCKER_INFLUXDB_INIT_*`
+  ได้ในคำสั่งเดียว เหมาะกับการสอน ไม่ต้อง config แยก
+- **เข้ากับเรื่องราว TICK stack** ที่ workshop วางไว้ (Telegraf → InfluxDB → alerting/dashboard)
+  ได้ตรงไปตรงมา และ ecosystem นิ่งกว่า
+- **InfluxDB 3 Core** เป็นการ rewrite ใหม่ทั้งหมด (Apache Arrow + DataFusion), ใช้ port 8181,
+  ตัด Flux ออก, ไม่มี Chronograf/Kapacitor และยังอยู่ในช่วงปรับปรุงประสิทธิภาพ — เหมาะกับ
+  edge/production บางกรณีมากกว่าการสอนพื้นฐาน
+
+เมื่อ workshop ต้องการย้ายไป InfluxDB 3 ในอนาคต สามารถสลับ image และปรับ Telegraf output
+ได้ภายหลัง
+
+### หมายเหตุเรื่อง MongoDB กับ Linux kernel ≥ 6.19 (SERVER-121912)
+
+MongoDB 8.0+ มี startup guard ที่จะหยุดทำงานบน Docker host ที่ใช้ Linux kernel ตั้งแต่ 6.19
+ขึ้นไป (รวมถึง OrbStack / Lima / Colima VM รุ่นใหม่) เนื่องจาก bug ใน TCMalloc/rseq ABI
+patch ล่าสุดของ MongoDB จะ exit ทันทีพร้อมข้อความ
+`MongoDB cannot start: Linux kernel versions 6.19 and newer ...`
+
+เราจึง pin ไว้ที่ **`mongo:8.0.16`** ซึ่งเป็น patch ใน 8.0 LTS ตัวล่าสุดที่ยัง boot ได้บน host
+เหล่านี้ หาก host ของคุณใช้ kernel เก่ากว่า สามารถปรับขึ้นเป็น patch ที่ใหม่กว่าได้
+
+---
+
+## ⚠️ หมายเหตุด้านความปลอดภัย (Development Only)
+
+ค่า default ทั้งหมด (รหัสผ่าน MongoDB/InfluxDB, InfluxDB token, anonymous MQTT)
+ตั้งไว้เพื่อความสะดวกใน local development **เท่านั้น** ห้ามนำไปใช้ใน production —
+ต้องเปลี่ยน credential, ปิด anonymous บน MQTT และเปิด authentication/TLS ก่อนเสมอ
+
+---
+
+## License
+
+MIT
