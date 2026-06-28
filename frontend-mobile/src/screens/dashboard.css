@@ -1,0 +1,131 @@
+.Dashboard__scroll {
+  flex: 1;
+}
+
+.Dashboard__status {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  padding-left: var(--space-4);
+  padding-right: var(--space-4);
+  padding-bottom: var(--space-2);
+}
+
+.Dashboard__statusDot {
+  width: 8px;
+  height: 8px;
+  border-radius: 999px;
+  margin-right: var(--space-2);
+}
+
+.Dashboard__statusDot--open {
+  background-color: var(--color-success);
+}
+.Dashboard__statusDot--connecting,
+.Dashboard__statusDot--reconnecting {
+  background-color: var(--color-warning);
+}
+.Dashboard__statusDot--closed {
+  background-color: var(--color-danger);
+}
+
+.Dashboard__statusText {
+  font-size: var(--font-xs);
+  color: var(--color-text-muted);
+}
+
+.Dashboard__refreshHint {
+  font-size: var(--font-xs);
+  color: var(--color-text-muted);
+  text-align: center;
+  padding-top: var(--space-2);
+  padding-bottom: var(--space-2);
+}
+
+.SensorCard__head {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  justify-content: space-between;
+}
+
+.SensorCard__titleBox {
+  display: flex;
+  flex-direction: column;
+  flex: 1;
+  margin-right: var(--space-2);
+}
+
+.SensorCard__name {
+  font-size: var(--font-md);
+  font-weight: 600;
+  color: var(--color-text);
+}
+
+.SensorCard__id {
+  font-size: var(--font-xs);
+  color: var(--color-text-muted);
+  margin-top: 2px;
+}
+
+.SensorCard__metrics {
+  display: flex;
+  flex-direction: row;
+  flex-wrap: wrap;
+  margin-top: var(--space-3);
+}
+
+.SensorCard__metric {
+  display: flex;
+  flex-direction: column;
+  margin-right: var(--space-5);
+  margin-bottom: var(--space-2);
+}
+
+.SensorCard__metricValue {
+  font-size: var(--font-lg);
+  font-weight: 700;
+  color: var(--color-text);
+}
+
+.SensorCard__metricLabel {
+  font-size: var(--font-xs);
+  color: var(--color-text-muted);
+}
+
+.SensorCard__waiting {
+  font-size: var(--font-sm);
+  color: var(--color-text-muted);
+  margin-top: var(--space-3);
+}
+
+.SensorCard__updated {
+  font-size: var(--font-xs);
+  color: var(--color-text-muted);
+  margin-top: var(--space-3);
+}
+
+.StateBlock {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  padding-top: var(--space-6);
+  padding-left: var(--space-4);
+  padding-right: var(--space-4);
+}
+
+.StateBlock__title {
+  font-size: var(--font-md);
+  font-weight: 600;
+  color: var(--color-text);
+  text-align: center;
+  margin-bottom: var(--space-2);
+}
+
+.StateBlock__text {
+  font-size: var(--font-sm);
+  color: var(--color-text-muted);
+  text-align: center;
+  margin-bottom: var(--space-4);
+}

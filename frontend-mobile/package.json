@@ -12,7 +12,8 @@
     "typecheck": "tsc --build --noEmit"
   },
   "dependencies": {
-    "@lynx-js/react": "0.121.2"
+    "@lynx-js/react": "0.121.2",
+    "@lynx-js/websocket": "0.0.4"
   },
   "devDependencies": {
     "@eslint/js": "10.0.1",
