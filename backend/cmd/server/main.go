@@ -23,6 +23,7 @@ import (
 	repomongo "github.com/kangana1024/showkhun-workshop/backend/internal/repository/mongo"
 	"github.com/kangana1024/showkhun-workshop/backend/internal/server"
 	"github.com/kangana1024/showkhun-workshop/backend/internal/service"
+	"github.com/kangana1024/showkhun-workshop/backend/internal/tsquery"
 	"github.com/kangana1024/showkhun-workshop/backend/internal/ws"
 
 	"go.uber.org/zap"
@@ -75,6 +76,23 @@ func main() {
 		zap.String("bucket", cfg.Influx.Bucket),
 	)
 
+	// Create/align the storage buckets and their retention on startup. This is
+	// best-effort: a missing privilege (e.g. a read-only token) must not stop the
+	// API from booting, so a failure is logged and ignored. Disable entirely via
+	// APP_INFLUX_ENSURE_BUCKETS=false.
+	if cfg.Influx.EnsureBuckets {
+		bucketCtx, bucketCancel := context.WithTimeout(context.Background(), cfg.Influx.QueryTimeout)
+		if err := influx.EnsureBuckets(bucketCtx, cfg.Influx); err != nil {
+			log.Warn("influxdb bucket setup skipped", zap.Error(err))
+		} else {
+			log.Info("influxdb buckets ensured",
+				zap.String("raw_bucket", cfg.Influx.Bucket),
+				zap.String("downsample_bucket", cfg.Influx.DownsampleBucket),
+			)
+		}
+		bucketCancel()
+	}
+
 	// WebSocket hub fans live sensor data out to subscribed clients. It runs on
 	// its own goroutine and is wired into the ingestion service as a broadcaster.
 	hub := ws.NewHub(log)
@@ -83,6 +101,16 @@ func main() {
 	sensorService := service.NewSensorService(deviceRepo, influx, hub, cfg.Influx.Measurement)
 	sensorLimiter := ratelimit.New(cfg.Ingest.RateLimit, cfg.Ingest.RateWindow)
 	sensorHandler := handler.NewSensorHandler(sensorService, sensorLimiter, cfg.Ingest.MaxBatchSize)
+
+	// Time-series read API: bounded Flux queries over the stored readings.
+	readingService := service.NewReadingService(influx, deviceRepo)
+	readingHandler := handler.NewReadingHandler(
+		readingService,
+		tsquery.Bounds{MaxRange: cfg.Influx.MaxQueryRange, MaxPoints: cfg.Influx.MaxQueryPoints},
+		cfg.Influx.Bucket,
+		cfg.Influx.DownsampleBucket,
+		cfg.Influx.Measurement,
+	)
 
 	// MQTT: subscribe to device telemetry and feed it through the same ingestion
 	// path as the REST API, and publish commands back to devices.
@@ -100,11 +128,12 @@ func main() {
 	}
 
 	deps := server.Dependencies{
-		Mongo:         db,
-		Influx:        influx,
-		DeviceService: deviceService,
-		SensorHandler: sensorHandler,
-		WSHandler:     handler.NewWSHandler(hub, log),
+		Mongo:          db,
+		Influx:         influx,
+		DeviceService:  deviceService,
+		SensorHandler:  sensorHandler,
+		ReadingHandler: readingHandler,
+		WSHandler:      handler.NewWSHandler(hub, log),
 	}
 	if mqttClient != nil {
 		deps.MQTT = mqttClient

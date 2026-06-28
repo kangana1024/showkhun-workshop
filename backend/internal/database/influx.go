@@ -17,9 +17,11 @@ import (
 // fire-and-forget WriteAPI) so write failures surface synchronously to the
 // caller and can be reported in the HTTP response.
 type Influx struct {
-	client   influxdb2.Client
-	writeAPI api.WriteAPIBlocking
-	timeout  time.Duration
+	client       influxdb2.Client
+	writeAPI     api.WriteAPIBlocking
+	timeout      time.Duration
+	queryTimeout time.Duration
+	org          string
 }
 
 // NewInflux constructs an Influx wrapper. It does not perform any network I/O;
@@ -32,11 +34,16 @@ func NewInflux(cfg config.InfluxConfig) *Influx {
 
 	client := influxdb2.NewClientWithOptions(cfg.URL, cfg.Token, opts)
 	return &Influx{
-		client:   client,
-		writeAPI: client.WriteAPIBlocking(cfg.Org, cfg.Bucket),
-		timeout:  cfg.WriteTimeout,
+		client:       client,
+		writeAPI:     client.WriteAPIBlocking(cfg.Org, cfg.Bucket),
+		timeout:      cfg.WriteTimeout,
+		queryTimeout: cfg.QueryTimeout,
+		org:          cfg.Org,
 	}
 }
+
+// Org returns the organisation the client is bound to.
+func (i *Influx) Org() string { return i.org }
 
 // WritePoints writes the given points synchronously.
 func (i *Influx) WritePoints(ctx context.Context, points ...*write.Point) error {
