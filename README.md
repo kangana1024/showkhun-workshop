@@ -288,6 +288,50 @@ curl -X POST http://localhost:3000/api/v1/devices/<id>/commands \
 
 ---
 
+## Telegraf Pipeline (MQTT → InfluxDB, config-only)
+
+`infra/telegraf/telegraf.conf` เป็น ingestion path แบบ **config-driven** ที่ทำงาน
+คู่ขนานกับ Go backend โดยใช้ `inputs.mqtt_consumer` subscribe `devices/+/telemetry`,
+parse payload เดียวกับ backend ด้วย `json_v2`, ผ่าน processor (rename → converter →
+enum) แล้วเขียนลง InfluxDB v2
+
+| สิ่งที่ทำ | รายละเอียด |
+|-----------|------------|
+| Input | `mqtt_consumer` topic `devices/+/telemetry`, QoS 1 |
+| Topic parsing | ดึง `device_id` จาก segment ที่ 2 ของ topic เป็น tag |
+| json_v2 | `fields.*` → InfluxDB fields (numeric), `tags.{location,zone,unit,source}` → tags (optional ทุกตัว) |
+| Processor `rename` | `raw_telemetry` → measurement `telegraf_sensor_data` |
+| Processor `converter` | coerce ทุก field เป็น float กัน type ขัดกัน |
+| Processor `enum` | normalise tag `source` เป็นค่า enum ที่เสถียร |
+| Output | `influxdb_v2` bucket `${INFLUX_BUCKET}` (gzip) |
+
+### ทำไม measurement แยก (กัน double-write)
+
+Go backend ก็ subscribe `devices/+/telemetry` และเขียน measurement `sensor_data`
+อยู่แล้ว ถ้า Telegraf เขียน `sensor_data` ตัวเดียวกัน → ข้อมูลจะถูกเก็บ **ซ้ำสองรอบ**
+เพื่อให้รันทั้งสอง path พร้อมกันได้ใน workshop โดยไม่ชนกัน Telegraf จึงเขียน
+measurement ของตัวเองคือ **`telegraf_sensor_data`** (bucket เดียวกัน) — สอง path
+เป็นแบบ "เพิ่มเข้ามา" ไม่ใช่ "ซ้ำ" เทียบกันได้ตรงๆ
+
+> production ให้เลือก **canonical writer ตัวเดียว**: ใช้ Telegraf อย่างเดียว →
+> ตั้ง `APP_MQTT_ENABLED=false` (และจะ rename measurement กลับเป็น `sensor_data`
+> ก็ได้); ใช้ backend อย่างเดียว → ไม่ต้องรัน service Telegraf
+> (backend ให้ registry validation + rate limit + WebSocket fan-out; Telegraf ให้
+> pipeline แบบ config ล้วนไม่ต้องเขียน code)
+
+```bash
+# ทดสอบ pipeline: ยิง MQTT แล้วรอ flush (~12s) แล้ว query กลับ
+mosquitto_pub -h localhost -p 1883 -q 1 -t "devices/sensor-temp-001/telemetry" \
+  -m '{"fields":{"temperature":27.7,"humidity":48},"tags":{"location":"room-a"}}'
+
+docker exec showkhun-influxdb influx query --org showkhun \
+  --token "$INFLUX_TOKEN" \
+  'from(bucket:"iot_workshop") |> range(start:-10m)
+     |> filter(fn:(r)=> r._measurement=="telegraf_sensor_data")'
+```
+
+---
+
 ## WebSocket (live fan-out)
 
 client เปิด WebSocket ไปที่ `ws://<host>/api/v1/ws` แล้ว subscribe เป็น "room"
