@@ -1,0 +1,58 @@
+.SearchInput {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  background-color: var(--color-surface);
+  border-width: 1px;
+  border-style: solid;
+  border-color: var(--color-border);
+  border-radius: var(--radius-sm);
+  padding-left: var(--space-3);
+  padding-right: var(--space-3);
+  margin-bottom: var(--space-3);
+}
+
+.SearchInput__icon {
+  font-size: var(--font-sm);
+  margin-right: var(--space-2);
+}
+
+.SearchInput__field {
+  flex: 1;
+  height: 40px;
+  font-size: var(--font-md);
+  color: var(--color-text);
+}
+
+.FilterChips {
+  margin-bottom: var(--space-3);
+}
+
+.FilterChips__row {
+  display: flex;
+  flex-direction: row;
+}
+
+.Chip {
+  background-color: var(--color-surface-2);
+  border-radius: 999px;
+  padding-top: var(--space-2);
+  padding-bottom: var(--space-2);
+  padding-left: var(--space-4);
+  padding-right: var(--space-4);
+  margin-right: var(--space-2);
+}
+
+.Chip--active {
+  background-color: var(--color-primary);
+}
+
+.Chip__label {
+  font-size: var(--font-sm);
+  color: var(--color-text-muted);
+}
+
+.Chip__label--active {
+  color: var(--color-primary-text);
+  font-weight: 600;
+}
