@@ -19,7 +19,7 @@ import (
 )
 
 // Version is the API version string reported by the health endpoints.
-const Version = "0.4.0"
+const Version = "0.5.0"
 
 // Dependencies bundles the long-lived resources the HTTP layer needs. It is
 // assembled in main and handed to New so wiring stays in one place.
@@ -30,6 +30,7 @@ type Dependencies struct {
 	DeviceService  handler.DeviceService
 	SensorHandler  RouteRegistrar
 	CommandHandler RouteRegistrar
+	WSHandler      RouteRegistrar
 }
 
 // RouteRegistrar is anything that can mount its routes onto a router. It lets
@@ -94,6 +95,9 @@ func registerRoutes(app *fiber.App, deps Dependencies) {
 	}
 	if deps.CommandHandler != nil {
 		deps.CommandHandler.Register(v1)
+	}
+	if deps.WSHandler != nil {
+		deps.WSHandler.Register(v1)
 	}
 }
 

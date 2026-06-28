@@ -34,6 +34,20 @@ func (m *mockWriter) WritePoints(_ context.Context, points ...*write.Point) erro
 	return nil
 }
 
+type broadcast struct {
+	msgType string
+	room    string
+	payload any
+}
+
+type mockBroadcaster struct {
+	sent []broadcast
+}
+
+func (m *mockBroadcaster) Broadcast(msgType, room string, payload any) {
+	m.sent = append(m.sent, broadcast{msgType: msgType, room: room, payload: payload})
+}
+
 func enabledDevice(id string) *model.Device {
 	gid := bson.NewObjectID()
 	return &model.Device{
@@ -93,7 +107,8 @@ func TestSensorService_Ingest(t *testing.T) {
 
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
-			svc := NewSensorService(tc.lookup, tc.writer, "sensor_data")
+			bc := &mockBroadcaster{}
+			svc := NewSensorService(tc.lookup, tc.writer, bc, "sensor_data")
 			err := svc.Ingest(context.Background(), tc.reading)
 
 			if tc.name == "writer failure propagates" {
@@ -126,6 +141,14 @@ func TestSensorService_Ingest(t *testing.T) {
 			if _, ok := gotTags["group_id"]; !ok {
 				t.Error("expected group_id tag to be set from registry")
 			}
+			// A successful ingest fans out to the device room and (since the
+			// fixture device has a group) the group room.
+			if len(bc.sent) != 2 {
+				t.Fatalf("broadcasts = %d, want 2 (device + group)", len(bc.sent))
+			}
+			if bc.sent[0].room != "device:"+tc.reading.DeviceID {
+				t.Errorf("first broadcast room = %q, want device room", bc.sent[0].room)
+			}
 		})
 	}
 }
@@ -133,9 +156,10 @@ func TestSensorService_Ingest(t *testing.T) {
 func TestSensorService_IngestBatch(t *testing.T) {
 	t.Run("all written when every device valid", func(t *testing.T) {
 		w := &mockWriter{}
+		bc := &mockBroadcaster{}
 		svc := NewSensorService(
 			&mockDeviceLookup{fn: func(_ context.Context, id string) (*model.Device, error) { return enabledDevice(id), nil }},
-			w, "sensor_data",
+			w, bc, "sensor_data",
 		)
 		readings := []model.SensorReading{
 			{DeviceID: "a", Fields: map[string]float64{"t": 1}},
@@ -159,7 +183,7 @@ func TestSensorService_IngestBatch(t *testing.T) {
 				}
 				return enabledDevice(id), nil
 			}},
-			w, "sensor_data",
+			w, nil, "sensor_data",
 		)
 		readings := []model.SensorReading{
 			{DeviceID: "a", Fields: map[string]float64{"t": 1}},
@@ -179,7 +203,7 @@ func TestSensorService_TimestampHandling(t *testing.T) {
 	w := &mockWriter{}
 	svc := NewSensorService(
 		&mockDeviceLookup{fn: func(_ context.Context, id string) (*model.Device, error) { return enabledDevice(id), nil }},
-		w, "sensor_data",
+		w, nil, "sensor_data",
 	)
 	ts := time.Date(2026, 3, 26, 10, 30, 0, 0, time.UTC)
 	if err := svc.Ingest(context.Background(), model.SensorReading{
