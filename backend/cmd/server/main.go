@@ -1,8 +1,9 @@
 // Command server is the entry point for the IoT platform backend API.
 //
-// It loads configuration from the environment, builds the Fiber application,
-// starts serving HTTP traffic and blocks until an interrupt signal is received,
-// after which it performs a graceful shutdown.
+// It loads configuration from the environment, connects to MongoDB, builds the
+// Fiber application, starts serving HTTP traffic and blocks until an interrupt
+// signal is received, after which it performs a graceful shutdown that also
+// closes the database connection.
 package main
 
 import (
@@ -14,7 +15,9 @@ import (
 	"syscall"
 
 	"github.com/kangana1024/showkhun-workshop/backend/internal/config"
+	"github.com/kangana1024/showkhun-workshop/backend/internal/database"
 	"github.com/kangana1024/showkhun-workshop/backend/internal/logger"
+	repomongo "github.com/kangana1024/showkhun-workshop/backend/internal/repository/mongo"
 	"github.com/kangana1024/showkhun-workshop/backend/internal/server"
 
 	"go.uber.org/zap"
@@ -36,7 +39,26 @@ func main() {
 		_ = log.Sync()
 	}()
 
-	app := server.New(cfg, log)
+	// Connect to MongoDB. A failure here is fatal: the API cannot serve requests
+	// without its primary datastore.
+	mongoCtx, mongoCancel := context.WithTimeout(context.Background(), cfg.Mongo.ConnectTimeout)
+	db, err := database.Connect(mongoCtx, cfg.Mongo)
+	mongoCancel()
+	if err != nil {
+		log.Fatal("failed to connect to mongodb", zap.Error(err))
+	}
+	log.Info("connected to mongodb", zap.String("database", cfg.Mongo.Database))
+
+	// Create indexes on startup so the schema is ready before traffic arrives.
+	idxCtx, idxCancel := context.WithTimeout(context.Background(), cfg.Mongo.OperationTimeout)
+	if err := repomongo.NewDeviceRepository(db.Database()).EnsureIndexes(idxCtx); err != nil {
+		idxCancel()
+		log.Fatal("failed to ensure device indexes", zap.Error(err))
+	}
+	idxCancel()
+	log.Info("device indexes ensured")
+
+	app := server.New(cfg, log, server.Dependencies{Mongo: db})
 
 	// Run the HTTP listener in its own goroutine so the main goroutine can wait
 	// for OS signals and orchestrate a graceful shutdown.
@@ -61,7 +83,10 @@ func main() {
 
 	if err := app.ShutdownWithContext(ctx); err != nil {
 		log.Error("graceful shutdown failed", zap.Error(err))
-		os.Exit(1)
+	}
+
+	if err := db.Disconnect(ctx); err != nil {
+		log.Error("failed to disconnect from mongodb", zap.Error(err))
 	}
 
 	log.Info("server stopped cleanly")

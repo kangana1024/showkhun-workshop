@@ -1,7 +1,7 @@
 # Multi-stage build for the IoT platform backend.
 
 # --- Build stage ----------------------------------------------------------
-FROM golang:1.24 AS build
+FROM golang:1.25 AS build
 
 WORKDIR /src
 
