@@ -230,3 +230,64 @@ export interface WSMessage<T = unknown> {
   room?: string
   payload: T
 }
+
+// --- Auth (backend/internal/model/user.go + user_request.go) ----------------
+
+export type UserRole = 'admin' | 'operator' | 'viewer'
+
+export const USER_ROLES: UserRole[] = ['admin', 'operator', 'viewer']
+
+// User mirrors model.User (the password hash is `json:"-"` and never sent).
+export interface User {
+  id: string
+  email: string
+  username: string
+  role: UserRole
+  display_name?: string
+  is_active: boolean
+  last_login_at?: string
+  created_at: string
+  updated_at: string
+}
+
+// LoginRequest / RegisterRequest mirror the backend request structs.
+export interface LoginRequest {
+  email: string
+  password: string
+}
+
+export interface RegisterRequest {
+  email: string
+  username: string
+  password: string
+  display_name?: string
+}
+
+export interface RefreshRequest {
+  refresh_token: string
+}
+
+// AuthTokens is the `data` payload returned by /auth/login and /auth/refresh.
+export interface AuthTokens {
+  user: User
+  access_token: string
+  refresh_token: string
+  token_type: 'Bearer'
+  expires_in: number
+}
+
+// CreateUserRequest / UpdateUserRequest mirror the admin user-management structs.
+export interface CreateUserRequest {
+  email: string
+  username: string
+  password: string
+  role: UserRole
+  display_name?: string
+}
+
+export interface UpdateUserRequest {
+  role?: UserRole
+  display_name?: string
+  is_active?: boolean
+  password?: string
+}

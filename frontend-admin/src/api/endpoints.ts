@@ -1,17 +1,23 @@
 import { request, type QueryParams } from './client'
 import type {
   AlertRule,
+  AuthTokens,
   BulkCreateResult,
   CreateAlertRuleRequest,
   CreateDeviceRequest,
+  CreateUserRequest,
   DataEnvelope,
   Device,
   DeviceStatus,
   ListEnvelope,
+  LoginRequest,
   Pagination,
   ReadingsEnvelope,
   UpdateAlertRuleRequest,
   UpdateDeviceRequest,
+  UpdateUserRequest,
+  User,
+  UserRole,
 } from './types'
 
 // Param interfaces extend QueryParams so they structurally satisfy the client's
@@ -43,6 +49,13 @@ export interface ReadingsParams extends QueryParams {
   aggregate?: string
   limit?: number
   source?: 'downsampled'
+}
+
+export interface ListUsersParams extends QueryParams {
+  role?: UserRole
+  is_active?: boolean
+  limit?: number
+  offset?: number
 }
 
 /** Typed client over the ShowKhun REST API. Read methods land here in
@@ -161,6 +174,72 @@ export const api = {
 
   async deleteAlertRule(id: string): Promise<void> {
     await request<void>(`/alert-rules/${encodeURIComponent(id)}`, {
+      method: 'DELETE',
+    })
+  },
+
+  // --- Auth -----------------------------------------------------------------
+
+  /** Exchange credentials for a token pair. Sent anonymously so a stale token
+   * cannot interfere with login. */
+  async login(body: LoginRequest): Promise<AuthTokens> {
+    const env = await request<DataEnvelope<AuthTokens>>('/auth/login', {
+      method: 'POST',
+      body,
+      anonymous: true,
+    })
+    return env.data
+  },
+
+  /** Rotate the token pair using a refresh token. Anonymous + no 401-retry so it
+   * can never recurse through the unauthorized handler. */
+  async refresh(refreshToken: string, signal?: AbortSignal): Promise<AuthTokens> {
+    const env = await request<DataEnvelope<AuthTokens>>('/auth/refresh', {
+      method: 'POST',
+      body: { refresh_token: refreshToken },
+      anonymous: true,
+      signal,
+    })
+    return env.data
+  },
+
+  /** Resolve the authenticated user's profile from the access token. */
+  async me(signal?: AbortSignal): Promise<User> {
+    const env = await request<DataEnvelope<User>>('/auth/me', { signal })
+    return env.data
+  },
+
+  // --- Users (admin only) ---------------------------------------------------
+
+  async listUsers(
+    params: ListUsersParams = {},
+    signal?: AbortSignal,
+  ): Promise<{ users: User[]; pagination: Pagination }> {
+    const env = await request<ListEnvelope<User>>('/users', {
+      query: params,
+      signal,
+    })
+    return { users: env.data, pagination: env.pagination }
+  },
+
+  async createUser(body: CreateUserRequest): Promise<User> {
+    const env = await request<DataEnvelope<User>>('/users', {
+      method: 'POST',
+      body,
+    })
+    return env.data
+  },
+
+  async updateUser(id: string, body: UpdateUserRequest): Promise<User> {
+    const env = await request<DataEnvelope<User>>(
+      `/users/${encodeURIComponent(id)}`,
+      { method: 'PATCH', body },
+    )
+    return env.data
+  },
+
+  async deleteUser(id: string): Promise<void> {
+    await request<void>(`/users/${encodeURIComponent(id)}`, {
       method: 'DELETE',
     })
   },

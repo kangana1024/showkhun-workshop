@@ -1,5 +1,5 @@
 import { create } from 'zustand'
-import { setTokenProvider, setUnauthorizedHandler } from '../api/client'
+import { setTokenProvider } from '../api/client'
 
 /** Roles mirror backend model.UserRole (admin > operator > viewer). */
 export type Role = 'admin' | 'operator' | 'viewer'
@@ -58,12 +58,7 @@ export function roleAtLeast(role: Role | null, required: Role): boolean {
 }
 
 // Wire the in-memory token into the API client. The client calls getToken() on
-// every request, so it always sees the latest value without re-registration.
+// every request, so it always sees the latest value without re-registration. The
+// 401 handler (silent refresh) is registered in auth/session.ts to keep this
+// store free of a dependency on the session module (avoids an import cycle).
 setTokenProvider(authActions.getToken)
-
-// Until step-18 there is no silent refresh, so a 401 simply clears the session;
-// the router then redirects to the login screen.
-setUnauthorizedHandler(async () => {
-  authActions.clear()
-  return null
-})

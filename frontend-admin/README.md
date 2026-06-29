@@ -47,8 +47,20 @@ remote backend directly.
 
 ## Authentication
 
-The backend has no authentication until workshop step-18. Until then the console
-runs a local demo session: pick a role on the login screen to explore the UI.
-The access token is held in memory only (never `localStorage`), and the API
-client is already wired for bearer auth and a 401 refresh hook, so step-18 swaps
-in real login/refresh without touching the rest of the app.
+The console authenticates against the backend's JWT auth API (email + password
+on the login screen). Token handling is deliberately XSS-conservative:
+
+- The **access token** lives in the in-memory auth store and is attached as an
+  `Authorization: Bearer` header on every API call.
+- The **refresh token** is held in memory only — never `localStorage`,
+  `sessionStorage` or a JS-readable cookie — so a full page reload simply
+  requires signing in again rather than leaving a long-lived credential where an
+  XSS payload could lift it.
+
+On a 401 the API client makes one silent `/auth/refresh` attempt and retries the
+request; if that fails the session is cleared and the router redirects to
+`/login`. Routes are role-gated in the UI (`ProtectedRoute minRole=...`) for a
+clean experience, but every decision is also enforced server-side — the client's
+role is only ever taken from the signed token, never trusted for real access
+control. The admin-only **Users** page (create/edit/disable accounts, assign
+roles) is gated both in the UI and by the backend's admin RBAC.

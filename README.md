@@ -153,6 +153,7 @@ make down
 | `make test`   | รัน backend tests |
 | `make vet`    | `go vet` |
 | `make fmt`    | จัด format โค้ด |
+| `make seed-admin ADMIN_EMAIL=.. ADMIN_PASSWORD=..` | สร้าง admin คนแรก (ทำงานเมื่อยังไม่มี user) |
 
 ---
 
@@ -408,6 +409,51 @@ curl -X POST http://localhost:3000/api/v1/sensors/data -H 'Content-Type: applica
 
 ---
 
+## Authentication & RBAC (JWT)
+
+เปิดใช้งานด้วย `APP_AUTH_ENABLED=true` (ค่า default). เมื่อเปิด ทุก route ใต้
+`/api/v1` (ยกเว้น `/auth/register`, `/auth/login`, `/auth/refresh`) ต้องแนบ
+access token แบบ `Authorization: Bearer <token>` โดยบังคับสิทธิ์ **ที่ฝั่ง server**:
+
+- **viewer** — อ่านได้ (GET ทุก resource)
+- **operator** — เพิ่มสิทธิ์ mutation (POST/PUT/PATCH/DELETE) เช่น จัดการ device, alert rule, สั่ง command
+- **admin** — เพิ่มสิทธิ์จัดการผู้ใช้ (`/api/v1/users`)
+
+JWT secret มาจาก env เท่านั้น (`APP_AUTH_JWT_SECRET`) — **ไม่มี default และ
+startup จะ fail closed** ถ้าไม่ตั้งหรือสั้นกว่า 32 bytes เพื่อไม่ให้เซ็น token
+ด้วย key ที่คาดเดาได้ รหัสผ่าน hash ด้วย **argon2id** ส่วน token ใช้ HS256 และ
+verifier ปฏิเสธ `alg:none` / การสับ algorithm (RS/HS confusion), token ที่หมดอายุ,
+และ refresh token ที่ถูกนำมาใช้แทน access token (มี leeway สำหรับ clock skew)
+
+```bash
+# สร้าง JWT secret (อย่างน้อย 32 bytes)
+openssl rand -base64 48   # ใส่ใน APP_AUTH_JWT_SECRET
+
+# bootstrap admin คนแรก (ทำงานครั้งเดียวตอน collection ว่าง)
+make seed-admin ADMIN_EMAIL=admin@you.dev ADMIN_PASSWORD='a-strong-password'
+# หรือผ่าน env: APP_AUTH_SEED_ADMIN_EMAIL / _USERNAME / _PASSWORD
+
+# login -> ได้ access + refresh token
+curl -X POST http://localhost:3000/api/v1/auth/login -H 'Content-Type: application/json' \
+  -d '{"email":"admin@you.dev","password":"a-strong-password"}'
+
+# เรียก endpoint ที่ต้อง auth
+curl http://localhost:3000/api/v1/auth/me -H "Authorization: Bearer <access_token>"
+
+# ต่ออายุ access token ด้วย refresh token
+curl -X POST http://localhost:3000/api/v1/auth/refresh -H 'Content-Type: application/json' \
+  -d '{"refresh_token":"<refresh_token>"}'
+```
+
+มาตรการความปลอดภัยเพิ่มเติม: error ของ login เป็นข้อความ generic ตัวเดียว
+(กัน user enumeration), throttle/lockout ต่อบัญชีหลัง login ผิดหลายครั้ง
+(`APP_AUTH_LOGIN_MAX_ATTEMPTS`), เทียบรหัสผ่านแบบ constant-time, filter ของ
+MongoDB เป็น typed (กัน NoSQL injection) และ password hash ไม่เคยถูก serialize
+ออก API. Admin web console (`frontend-admin/`) เก็บ access token ไว้ใน memory
+และ attach Bearer header อัตโนมัติ พร้อม silent refresh เมื่อเจอ 401
+
+---
+
 ## พอร์ตที่ใช้ (Service Ports)
 
 | Service | Port | หมายเหตุ |
@@ -432,6 +478,8 @@ curl -X POST http://localhost:3000/api/v1/sensors/data -H 'Content-Type: applica
 | MongoDB server | `mongo:8.0.16` (8.0 LTS) |
 | MongoDB Go driver | `go.mongodb.org/mongo-driver/v2` v2.7.0 |
 | Validation | `github.com/go-playground/validator/v10` v10.30.3 |
+| JWT | `github.com/golang-jwt/jwt/v5` v5.3.1 |
+| Password hashing (argon2id) | `golang.org/x/crypto` v0.53.0 |
 | InfluxDB Go client | `github.com/influxdata/influxdb-client-go/v2` v2.14.0 |
 | MQTT Go client | `github.com/eclipse/paho.mqtt.golang` v1.5.1 |
 | WebSocket (Fiber) | `github.com/gofiber/contrib/websocket` v1.3.4 |
@@ -471,6 +519,11 @@ patch ล่าสุดของ MongoDB จะ exit ทันทีพร้�
 ค่า default ทั้งหมด (รหัสผ่าน MongoDB/InfluxDB, InfluxDB token, anonymous MQTT)
 ตั้งไว้เพื่อความสะดวกใน local development **เท่านั้น** ห้ามนำไปใช้ใน production —
 ต้องเปลี่ยน credential, ปิด anonymous บน MQTT และเปิด authentication/TLS ก่อนเสมอ
+
+API authentication (JWT + RBAC) เปิดเป็น default แล้ว (`APP_AUTH_ENABLED=true`)
+โดย `APP_AUTH_JWT_SECRET` ต้องถูกตั้งเป็นค่าสุ่มที่ยาวพอ มิฉะนั้น backend จะไม่
+ยอม start. สำหรับ production ควรตั้ง `APP_CORS_ALLOW_ORIGINS` ให้เจาะจง origin ของ
+admin console (ไม่ใช้ `*`) และหมุนรหัสผ่าน admin ที่ seed ไว้หลัง login ครั้งแรก
 
 ---
 

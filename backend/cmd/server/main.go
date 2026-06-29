@@ -14,6 +14,7 @@ import (
 	"os/signal"
 	"syscall"
 
+	"github.com/kangana1024/showkhun-workshop/backend/internal/auth"
 	"github.com/kangana1024/showkhun-workshop/backend/internal/config"
 	"github.com/kangana1024/showkhun-workshop/backend/internal/database"
 	"github.com/kangana1024/showkhun-workshop/backend/internal/handler"
@@ -170,6 +171,75 @@ func main() {
 		log.Info("mqtt disabled by configuration")
 	}
 
+	// Authentication, JWT and RBAC. The config layer fails startup if the JWT
+	// secret is missing/too short (fail closed), so by the time we get here a
+	// non-empty secret is guaranteed when auth is enabled.
+	var (
+		tokenManager *auth.TokenManager
+		authHandler  *handler.AuthHandler
+	)
+	if cfg.Auth.Enabled {
+		hasher := auth.NewHasher(auth.Argon2Params{
+			Memory:      cfg.Auth.Argon2Memory,
+			Iterations:  cfg.Auth.Argon2Iterations,
+			Parallelism: cfg.Auth.Argon2Parallelism,
+		})
+
+		tm, err := auth.NewTokenManager(
+			cfg.Auth.JWTSecret,
+			cfg.Auth.Issuer,
+			cfg.Auth.AccessTokenTTL,
+			cfg.Auth.RefreshTokenTTL,
+			cfg.Auth.ClockSkew,
+		)
+		if err != nil {
+			log.Fatal("failed to initialise token manager", zap.Error(err))
+		}
+		tokenManager = tm
+
+		userRepo := repomongo.NewUserRepository(db.Database())
+		userIdxCtx, userIdxCancel := context.WithTimeout(context.Background(), cfg.Mongo.OperationTimeout)
+		if err := userRepo.EnsureIndexes(userIdxCtx); err != nil {
+			userIdxCancel()
+			log.Fatal("failed to ensure user indexes", zap.Error(err))
+		}
+		userIdxCancel()
+		log.Info("user indexes ensured")
+
+		authService := service.NewAuthService(
+			service.AuthDeps{Repo: userRepo, Hasher: hasher, Tokens: tm},
+			service.LoginThrottleConfig{
+				MaxAttempts: cfg.Auth.LoginMaxAttempts,
+				Window:      cfg.Auth.LoginWindow,
+				Lockout:     cfg.Auth.LoginLockout,
+			},
+		)
+
+		// Optionally bootstrap a first admin when the users collection is empty.
+		if cfg.Auth.SeedAdminEmail != "" && cfg.Auth.SeedAdminPassword != "" {
+			seedCtx, seedCancel := context.WithTimeout(context.Background(), cfg.Mongo.OperationTimeout)
+			created, err := authService.SeedAdmin(seedCtx,
+				cfg.Auth.SeedAdminEmail, cfg.Auth.SeedAdminUsername, cfg.Auth.SeedAdminPassword)
+			seedCancel()
+			if err != nil {
+				// A seed failure (other than "users already exist", which returns
+				// created=false) should not crash the API; log and continue.
+				log.Warn("admin seed skipped", zap.Error(err))
+			} else if created {
+				// Never log the password; the email/username is enough to confirm.
+				log.Info("seeded initial admin user",
+					zap.String("email", cfg.Auth.SeedAdminEmail),
+					zap.String("username", cfg.Auth.SeedAdminUsername),
+				)
+			}
+		}
+
+		authHandler = handler.NewAuthHandler(authService, tm)
+		log.Info("authentication enabled (JWT + RBAC)")
+	} else {
+		log.Warn("authentication DISABLED — the API is unprotected (set APP_AUTH_ENABLED=true)")
+	}
+
 	deps := server.Dependencies{
 		Mongo:          db,
 		Influx:         influx,
@@ -178,6 +248,9 @@ func main() {
 		ReadingHandler: readingHandler,
 		AlertHandler:   handler.NewAlertHandler(alertRuleService),
 		WSHandler:      handler.NewWSHandler(hub, log),
+		AuthEnabled:    cfg.Auth.Enabled,
+		TokenManager:   tokenManager,
+		AuthHandler:    authHandler,
 	}
 	if mqttClient != nil {
 		deps.MQTT = mqttClient
