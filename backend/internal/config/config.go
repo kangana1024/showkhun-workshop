@@ -34,6 +34,33 @@ type Config struct {
 
 	// ShutdownTimeout bounds how long graceful shutdown is allowed to take.
 	ShutdownTimeout time.Duration
+
+	// Mongo holds the MongoDB connection settings.
+	Mongo MongoConfig
+}
+
+// MongoConfig holds the settings used to connect to MongoDB.
+type MongoConfig struct {
+	// URI is the standard MongoDB connection string. Credentials live here (via
+	// the environment) so they never need to appear in source code.
+	URI string
+
+	// Database is the logical database the application uses.
+	Database string
+
+	// MaxPoolSize and MinPoolSize bound the connection pool per server.
+	MaxPoolSize uint64
+	MinPoolSize uint64
+
+	// ConnectTimeout bounds the initial connection (and ping) attempt.
+	ConnectTimeout time.Duration
+
+	// ServerSelectionTimeout bounds how long the driver waits for a suitable
+	// server before failing an operation.
+	ServerSelectionTimeout time.Duration
+
+	// OperationTimeout is the default deadline applied to individual queries.
+	OperationTimeout time.Duration
 }
 
 // Load reads configuration from the environment, applying sensible defaults so
@@ -67,6 +94,17 @@ func Load() (*Config, error) {
 	v.SetDefault("WRITE_TIMEOUT", "15s")
 	v.SetDefault("SHUTDOWN_TIMEOUT", "10s")
 
+	// MongoDB. The default URI targets the local docker-compose stack; the
+	// credentials match infra/.env.example and must be overridden in real
+	// deployments via APP_MONGO_URI.
+	v.SetDefault("MONGO_URI", "mongodb://root:rootpassword@localhost:27017/?authSource=admin")
+	v.SetDefault("MONGO_DATABASE", "iot_workshop")
+	v.SetDefault("MONGO_MAX_POOL_SIZE", 100)
+	v.SetDefault("MONGO_MIN_POOL_SIZE", 5)
+	v.SetDefault("MONGO_CONNECT_TIMEOUT", "10s")
+	v.SetDefault("MONGO_SERVER_SELECTION_TIMEOUT", "5s")
+	v.SetDefault("MONGO_OPERATION_TIMEOUT", "10s")
+
 	cfg := &Config{
 		Env:              v.GetString("ENV"),
 		Host:             v.GetString("HOST"),
@@ -76,6 +114,15 @@ func Load() (*Config, error) {
 		ReadTimeout:      v.GetDuration("READ_TIMEOUT"),
 		WriteTimeout:     v.GetDuration("WRITE_TIMEOUT"),
 		ShutdownTimeout:  v.GetDuration("SHUTDOWN_TIMEOUT"),
+		Mongo: MongoConfig{
+			URI:                    v.GetString("MONGO_URI"),
+			Database:               v.GetString("MONGO_DATABASE"),
+			MaxPoolSize:            v.GetUint64("MONGO_MAX_POOL_SIZE"),
+			MinPoolSize:            v.GetUint64("MONGO_MIN_POOL_SIZE"),
+			ConnectTimeout:         v.GetDuration("MONGO_CONNECT_TIMEOUT"),
+			ServerSelectionTimeout: v.GetDuration("MONGO_SERVER_SELECTION_TIMEOUT"),
+			OperationTimeout:       v.GetDuration("MONGO_OPERATION_TIMEOUT"),
+		},
 	}
 
 	if err := cfg.validate(); err != nil {
@@ -100,6 +147,16 @@ func (c *Config) validate() error {
 	}
 	if c.ShutdownTimeout <= 0 {
 		return fmt.Errorf("shutdown timeout must be positive, got %s", c.ShutdownTimeout)
+	}
+	if strings.TrimSpace(c.Mongo.URI) == "" {
+		return fmt.Errorf("mongo URI must not be empty")
+	}
+	if strings.TrimSpace(c.Mongo.Database) == "" {
+		return fmt.Errorf("mongo database must not be empty")
+	}
+	if c.Mongo.MaxPoolSize > 0 && c.Mongo.MinPoolSize > c.Mongo.MaxPoolSize {
+		return fmt.Errorf("mongo min pool size %d must not exceed max pool size %d",
+			c.Mongo.MinPoolSize, c.Mongo.MaxPoolSize)
 	}
 	return nil
 }

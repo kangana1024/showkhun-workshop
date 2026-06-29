@@ -6,6 +6,7 @@ import (
 	"errors"
 
 	"github.com/kangana1024/showkhun-workshop/backend/internal/config"
+	"github.com/kangana1024/showkhun-workshop/backend/internal/database"
 	"github.com/kangana1024/showkhun-workshop/backend/internal/health"
 	appmw "github.com/kangana1024/showkhun-workshop/backend/internal/middleware"
 
@@ -17,10 +18,16 @@ import (
 )
 
 // Version is the API version string reported by the health endpoints.
-const Version = "0.1.0"
+const Version = "0.2.0"
+
+// Dependencies bundles the long-lived resources the HTTP layer needs. It is
+// assembled in main and handed to New so wiring stays in one place.
+type Dependencies struct {
+	Mongo *database.Mongo
+}
 
 // New builds a fully configured Fiber application ready to be served.
-func New(cfg *config.Config, log *zap.Logger) *fiber.App {
+func New(cfg *config.Config, log *zap.Logger, deps Dependencies) *fiber.App {
 	app := fiber.New(fiber.Config{
 		AppName:      "showkhun-iot-platform",
 		ReadTimeout:  cfg.ReadTimeout,
@@ -41,15 +48,18 @@ func New(cfg *config.Config, log *zap.Logger) *fiber.App {
 		AllowHeaders: "Origin,Content-Type,Accept,Authorization",
 	}))
 
-	registerRoutes(app)
+	registerRoutes(app, deps)
 	return app
 }
 
 // registerRoutes mounts the health endpoints and the versioned API group.
-func registerRoutes(app *fiber.App) {
+func registerRoutes(app *fiber.App, deps Dependencies) {
 	h := health.NewHandler("showkhun-iot-platform", Version)
+	if deps.Mongo != nil {
+		h.Register("mongodb", deps.Mongo)
+	}
 
-	// Liveness probe, intentionally outside the API version prefix.
+	// Liveness/readiness probe, intentionally outside the API version prefix.
 	app.Get("/healthz", h.Healthz)
 
 	// Versioned API surface. Feature handlers (devices, sensors, auth, ...) are

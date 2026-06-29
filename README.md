@@ -56,10 +56,14 @@ showkhun-workshop/
 │   ├── cmd/
 │   │   └── server/               # main entry point + graceful shutdown
 │   ├── internal/
-│   │   ├── config/               # โหลด config จาก env ด้วย Viper
+│   │   ├── config/               # โหลด config จาก env ด้วย Viper (+ Mongo settings)
 │   │   ├── logger/               # zap structured logger
 │   │   ├── middleware/           # request logger (zap)
-│   │   ├── health/               # /healthz และ /api/v1/ping
+│   │   ├── health/               # /healthz (พร้อม dependency checks) และ /api/v1/ping
+│   │   ├── database/             # MongoDB connection + pooling + ping
+│   │   ├── model/                # domain entities (Device, User, Group, AlertRule)
+│   │   ├── validate/             # shared validator (go-playground/validator)
+│   │   ├── repository/           # persistence interfaces + MongoDB impl (mongo/)
 │   │   └── server/               # ประกอบ Fiber app + middleware + routes
 │   ├── Dockerfile                # multi-stage build → distroless
 │   ├── .env.example
@@ -81,11 +85,12 @@ showkhun-workshop/
 
 | เครื่องมือ | เวอร์ชันที่ใช้ทดสอบ |
 |-----------|--------------------|
-| Go        | 1.26.x (โมดูลกำหนด `go 1.24`) |
+| Go        | 1.26.x (โมดูลกำหนด `go 1.25`) |
 | Docker    | 29.x |
 | Docker Compose | v5.x (`docker compose`) |
 
-> หมายเหตุ: backend ใช้ Go module directive `go 1.24` ซึ่งทำงานได้กับ Go 1.24 ขึ้นไป
+> หมายเหตุ: backend ใช้ Go module directive `go 1.25` (ยกขึ้นจาก 1.24 เพราะ
+> `go-playground/validator/v10` ต้องการ Go 1.25 ขึ้นไป) ซึ่งทำงานได้กับ Go 1.25 ขึ้นไป
 
 ---
 
@@ -111,11 +116,15 @@ make run     # รัน Go API server ที่ http://localhost:3000
 
 ```bash
 curl http://localhost:3000/healthz
-# {"status":"ok","service":"showkhun-iot-platform","version":"0.1.0", ...}
+# {"status":"ok","service":"showkhun-iot-platform","version":"0.2.0",
+#  "dependencies":{"mongodb":"ok"}, ...}
 
 curl http://localhost:3000/api/v1/ping
 # {"message":"pong","service":"showkhun-iot-platform", ...}
 ```
+
+> `/healthz` ตอนนี้ตรวจ MongoDB ด้วย — ถ้า Mongo ล่ม จะตอบ HTTP 503 พร้อม
+> `"status":"degraded"` เพื่อให้ orchestrator แยก "process ขึ้น" กับ "พร้อมรับ traffic" ได้
 
 ปิด infrastructure เมื่อใช้งานเสร็จ
 
@@ -158,12 +167,13 @@ make down
 
 | ส่วนประกอบ | เวอร์ชัน |
 |-----------|----------|
-| Go (toolchain) | 1.26.4 (module `go 1.24`) |
+| Go (toolchain) | 1.26.4 (module `go 1.25`) |
 | Fiber | `github.com/gofiber/fiber/v2` v2.52.13 |
 | Logger | `go.uber.org/zap` v1.28.0 |
 | Config | `github.com/spf13/viper` v1.21.0 |
 | MongoDB server | `mongo:8.0.16` (8.0 LTS) |
-| MongoDB Go driver | `go.mongodb.org/mongo-driver/v2` v2.7.0 *(ใช้ใน step ถัดไป)* |
+| MongoDB Go driver | `go.mongodb.org/mongo-driver/v2` v2.7.0 |
+| Validation | `github.com/go-playground/validator/v10` v10.30.3 |
 | MQTT broker | `eclipse-mosquitto:2.0.22` |
 | Time-series DB | `influxdb:2.7.12` |
 | Metrics agent | `telegraf:1.39.0` |
