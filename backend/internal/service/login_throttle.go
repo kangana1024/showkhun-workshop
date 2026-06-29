@@ -36,7 +36,9 @@ func newLoginThrottle(maxAttempts int, window, lockout time.Duration) *loginThro
 }
 
 // allowed reports whether a login attempt for key may proceed (i.e. it is not
-// currently locked out).
+// currently locked out). A record whose lockout has already expired is cleared
+// here so the account starts from a clean slate rather than carrying stale
+// counters forward.
 func (t *loginThrottle) allowed(key string) bool {
 	t.mu.Lock()
 	defer t.mu.Unlock()
@@ -44,8 +46,13 @@ func (t *loginThrottle) allowed(key string) bool {
 	if rec == nil {
 		return true
 	}
-	if rec.lockedUntil.After(t.now()) {
+	now := t.now()
+	if rec.lockedUntil.After(now) {
 		return false
+	}
+	if !rec.lockedUntil.IsZero() && !rec.lockedUntil.After(now) {
+		// Lockout served and expired: forget the record entirely.
+		delete(t.attempts, key)
 	}
 	return true
 }
@@ -57,8 +64,15 @@ func (t *loginThrottle) recordFailure(key string) {
 	defer t.mu.Unlock()
 	now := t.now()
 	rec := t.attempts[key]
-	if rec == nil || now.Sub(rec.firstFail) > t.window {
-		// Start a fresh window.
+	// Start a fresh window when there is no record, the failure window has elapsed,
+	// OR a prior lockout has expired. The lockout-expiry case is important: without
+	// it, a record whose window is longer than its lockout would keep accumulating
+	// failures past the expired lockout and re-arm (or never clear) the lockout,
+	// causing a configuration with window > lockout to lock an account out
+	// permanently. Resetting on expiry gives the user a clean slate after serving
+	// the lockout.
+	if rec == nil || now.Sub(rec.firstFail) > t.window ||
+		(!rec.lockedUntil.IsZero() && !rec.lockedUntil.After(now)) {
 		t.attempts[key] = &attemptRecord{count: 1, firstFail: now}
 		return
 	}

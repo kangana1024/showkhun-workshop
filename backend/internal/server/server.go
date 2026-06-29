@@ -43,6 +43,11 @@ type Dependencies struct {
 	AuthEnabled  bool
 	TokenManager *auth.TokenManager
 	AuthHandler  *handler.AuthHandler
+
+	// AuthRateLimiters are the IP-keyed rate limiters mounted in front of the
+	// public auth endpoints. The zero value (nil guards) applies no limit, which is
+	// fine for tests and auth-disabled steps.
+	AuthRateLimiters handler.AuthRateLimiters
 }
 
 // RouteRegistrar is anything that can mount its routes onto a router. It lets
@@ -101,7 +106,7 @@ func registerRoutes(app *fiber.App, deps Dependencies) {
 	// Public auth endpoints (register/login/refresh) must sit OUTSIDE the auth
 	// middleware so an unauthenticated client can obtain a token.
 	if deps.AuthHandler != nil {
-		deps.AuthHandler.RegisterPublic(v1)
+		deps.AuthHandler.RegisterPublic(v1, deps.AuthRateLimiters)
 	}
 
 	// protected is the router feature handlers mount onto. When auth is enabled it

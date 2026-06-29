@@ -42,6 +42,17 @@ type UserRepository interface {
 	// ErrNotFound if absent and ErrConflict on a unique-constraint violation.
 	Update(ctx context.Context, id bson.ObjectID, fields bson.M) (*model.User, error)
 
+	// SetRefreshTokenHash records the hash of the user's current refresh token's
+	// jti, replacing any previous value (token rotation). Returns ErrNotFound if
+	// the user is absent.
+	SetRefreshTokenHash(ctx context.Context, id bson.ObjectID, hash string) (*model.User, error)
+
+	// BumpTokenVersion atomically increments the user's token_version and clears
+	// the stored refresh-token hash, revoking every outstanding refresh token for
+	// the account (used on disable, detected refresh-token reuse, etc.). It returns
+	// the user's new token_version. Returns ErrNotFound if the user is absent.
+	BumpTokenVersion(ctx context.Context, id bson.ObjectID) (int, error)
+
 	// Delete removes a user by id. Returns ErrNotFound if absent.
 	Delete(ctx context.Context, id bson.ObjectID) error
 

@@ -175,8 +175,9 @@ func main() {
 	// secret is missing/too short (fail closed), so by the time we get here a
 	// non-empty secret is guaranteed when auth is enabled.
 	var (
-		tokenManager *auth.TokenManager
-		authHandler  *handler.AuthHandler
+		tokenManager     *auth.TokenManager
+		authHandler      *handler.AuthHandler
+		authRateLimiters handler.AuthRateLimiters
 	)
 	if cfg.Auth.Enabled {
 		hasher := auth.NewHasher(auth.Argon2Params{
@@ -235,7 +236,21 @@ func main() {
 		}
 
 		authHandler = handler.NewAuthHandler(authService, tm)
-		log.Info("authentication enabled (JWT + RBAC)")
+
+		// IP-keyed rate limiters in front of the public auth endpoints. These bound
+		// credential-stuffing and registration floods at the edge; the per-account
+		// throttle in the service stays as defence-in-depth.
+		authRateLimiters = handler.AuthRateLimiters{
+			Login:    ratelimit.FiberMiddleware(cfg.Auth.LoginRateLimit, cfg.Auth.RateLimitWindow),
+			Register: ratelimit.FiberMiddleware(cfg.Auth.RegisterRateLimit, cfg.Auth.RateLimitWindow),
+			Refresh:  ratelimit.FiberMiddleware(cfg.Auth.RefreshRateLimit, cfg.Auth.RateLimitWindow),
+		}
+		log.Info("authentication enabled (JWT + RBAC)",
+			zap.Int("login_rate_limit", cfg.Auth.LoginRateLimit),
+			zap.Int("register_rate_limit", cfg.Auth.RegisterRateLimit),
+			zap.Int("refresh_rate_limit", cfg.Auth.RefreshRateLimit),
+			zap.Duration("rate_limit_window", cfg.Auth.RateLimitWindow),
+		)
 	} else {
 		log.Warn("authentication DISABLED — the API is unprotected (set APP_AUTH_ENABLED=true)")
 	}
@@ -248,9 +263,10 @@ func main() {
 		ReadingHandler: readingHandler,
 		AlertHandler:   handler.NewAlertHandler(alertRuleService),
 		WSHandler:      handler.NewWSHandler(hub, log),
-		AuthEnabled:    cfg.Auth.Enabled,
-		TokenManager:   tokenManager,
-		AuthHandler:    authHandler,
+		AuthEnabled:      cfg.Auth.Enabled,
+		TokenManager:     tokenManager,
+		AuthHandler:      authHandler,
+		AuthRateLimiters: authRateLimiters,
 	}
 	if mqttClient != nil {
 		deps.MQTT = mqttClient

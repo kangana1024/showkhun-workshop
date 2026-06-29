@@ -66,6 +66,51 @@ func TestTokenManager_IssueAndVerify(t *testing.T) {
 	}
 }
 
+// TestTokenManager_EmbedsVersionAndRefreshJTI verifies the hardening additions:
+// the user's TokenVersion is stamped on both tokens, and the refresh token gets a
+// unique jti (surfaced on IssuedTokens) so it can be rotated/tracked.
+func TestTokenManager_EmbedsVersionAndRefreshJTI(t *testing.T) {
+	tm := newTestManager(t)
+	user := testUser()
+	user.TokenVersion = 7
+
+	tokens, err := tm.Issue(user)
+	if err != nil {
+		t.Fatalf("Issue() error = %v", err)
+	}
+	if tokens.RefreshJTI == "" {
+		t.Fatal("expected a non-empty refresh jti on IssuedTokens")
+	}
+
+	access, err := tm.Verify(tokens.AccessToken, AccessToken)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if access.Ver != 7 {
+		t.Errorf("access token ver = %d, want 7", access.Ver)
+	}
+
+	refresh, err := tm.Verify(tokens.RefreshToken, RefreshToken)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if refresh.Ver != 7 {
+		t.Errorf("refresh token ver = %d, want 7", refresh.Ver)
+	}
+	if refresh.ID != tokens.RefreshJTI {
+		t.Errorf("refresh token jti = %q, want %q (matches IssuedTokens.RefreshJTI)", refresh.ID, tokens.RefreshJTI)
+	}
+
+	// Two issuances must produce distinct refresh jtis.
+	tokens2, err := tm.Issue(user)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if tokens2.RefreshJTI == tokens.RefreshJTI {
+		t.Fatal("refresh jti was not unique across issuances")
+	}
+}
+
 func TestTokenManager_VerifyRejects(t *testing.T) {
 	tm := newTestManager(t)
 	user := testUser()

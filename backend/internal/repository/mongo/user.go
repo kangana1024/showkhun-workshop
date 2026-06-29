@@ -142,6 +142,31 @@ func (r *UserRepository) Update(ctx context.Context, id bson.ObjectID, fields bs
 	return &u, nil
 }
 
+// SetRefreshTokenHash records the hash of the current refresh token's jti,
+// replacing any previous value (token rotation).
+func (r *UserRepository) SetRefreshTokenHash(ctx context.Context, id bson.ObjectID, hash string) (*model.User, error) {
+	return r.Update(ctx, id, bson.M{"refresh_token_hash": hash})
+}
+
+// BumpTokenVersion atomically increments token_version and clears the stored
+// refresh-token hash, revoking every outstanding refresh token for the account.
+// It returns the new token_version.
+func (r *UserRepository) BumpTokenVersion(ctx context.Context, id bson.ObjectID) (int, error) {
+	update := bson.M{
+		"$inc": bson.M{"token_version": 1},
+		"$set": bson.M{"refresh_token_hash": "", "updated_at": time.Now().UTC()},
+	}
+	opt := options.FindOneAndUpdate().SetReturnDocument(options.After)
+	var u model.User
+	if err := r.coll.FindOneAndUpdate(ctx, bson.M{"_id": id}, update, opt).Decode(&u); err != nil {
+		if errors.Is(err, mongo.ErrNoDocuments) {
+			return 0, repository.ErrNotFound
+		}
+		return 0, mapWriteError(err)
+	}
+	return u.TokenVersion, nil
+}
+
 // Delete removes a user by id.
 func (r *UserRepository) Delete(ctx context.Context, id bson.ObjectID) error {
 	res, err := r.coll.DeleteOne(ctx, bson.M{"_id": id})

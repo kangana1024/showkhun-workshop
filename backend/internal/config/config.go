@@ -216,6 +216,15 @@ type AuthConfig struct {
 	LoginWindow      time.Duration
 	LoginLockout     time.Duration
 
+	// RateLimit* configure the IP-keyed rate limiters in front of the public auth
+	// endpoints (defence at the edge, complementing the per-account throttle). The
+	// login/register limit is strict; refresh is looser because legitimate clients
+	// refresh often. Each is a request budget over RateLimitWindow.
+	RateLimitWindow   time.Duration
+	LoginRateLimit    int
+	RegisterRateLimit int
+	RefreshRateLimit  int
+
 	// Argon2 password-hashing parameters (argon2id). Defaults follow current
 	// OWASP guidance and can be tuned per deployment.
 	Argon2Memory      uint32
@@ -325,6 +334,12 @@ func Load() (*Config, error) {
 	v.SetDefault("AUTH_LOGIN_MAX_ATTEMPTS", 5)
 	v.SetDefault("AUTH_LOGIN_WINDOW", "15m")
 	v.SetDefault("AUTH_LOGIN_LOCKOUT", "15m")
+	// IP-keyed rate limits on the public auth endpoints. Defaults are generous
+	// enough for real users on a shared NAT but cut off automated abuse.
+	v.SetDefault("AUTH_RATE_LIMIT_WINDOW", "1m")
+	v.SetDefault("AUTH_LOGIN_RATE_LIMIT", 10)
+	v.SetDefault("AUTH_REGISTER_RATE_LIMIT", 5)
+	v.SetDefault("AUTH_REFRESH_RATE_LIMIT", 60)
 	v.SetDefault("AUTH_ARGON2_MEMORY", 65536) // 64 MiB
 	v.SetDefault("AUTH_ARGON2_ITERATIONS", 3)
 	v.SetDefault("AUTH_ARGON2_PARALLELISM", 2)
@@ -398,6 +413,10 @@ func Load() (*Config, error) {
 			LoginMaxAttempts:  v.GetInt("AUTH_LOGIN_MAX_ATTEMPTS"),
 			LoginWindow:       v.GetDuration("AUTH_LOGIN_WINDOW"),
 			LoginLockout:      v.GetDuration("AUTH_LOGIN_LOCKOUT"),
+			RateLimitWindow:   v.GetDuration("AUTH_RATE_LIMIT_WINDOW"),
+			LoginRateLimit:    v.GetInt("AUTH_LOGIN_RATE_LIMIT"),
+			RegisterRateLimit: v.GetInt("AUTH_REGISTER_RATE_LIMIT"),
+			RefreshRateLimit:  v.GetInt("AUTH_REFRESH_RATE_LIMIT"),
 			Argon2Memory:      uint32(v.GetInt("AUTH_ARGON2_MEMORY")),
 			Argon2Iterations:  uint32(v.GetInt("AUTH_ARGON2_ITERATIONS")),
 			Argon2Parallelism: uint8(v.GetInt("AUTH_ARGON2_PARALLELISM")),
@@ -426,6 +445,12 @@ func (c *Config) IsProduction() bool {
 func (c *Config) validate() error {
 	if c.Port < 1 || c.Port > 65535 {
 		return fmt.Errorf("invalid port %d: must be between 1 and 65535", c.Port)
+	}
+	// In production a wildcard CORS origin is unsafe: combined with credentialed
+	// requests it lets any site call the API as the logged-in user. Require an
+	// explicit allowlist in prod; "*" stays allowed for development/default.
+	if c.IsProduction() && strings.TrimSpace(c.CORSAllowOrigins) == "*" {
+		return fmt.Errorf("CORS_ALLOW_ORIGINS must be an explicit allowlist in production, not \"*\" (set APP_CORS_ALLOW_ORIGINS)")
 	}
 	if c.ShutdownTimeout <= 0 {
 		return fmt.Errorf("shutdown timeout must be positive, got %s", c.ShutdownTimeout)
@@ -496,6 +521,18 @@ func (c *Config) validate() error {
 		}
 		if c.Auth.Argon2Parallelism < 1 {
 			return fmt.Errorf("auth argon2 parallelism must be at least 1, got %d", c.Auth.Argon2Parallelism)
+		}
+		if c.Auth.RateLimitWindow <= 0 {
+			return fmt.Errorf("auth rate limit window must be positive, got %s", c.Auth.RateLimitWindow)
+		}
+		if c.Auth.LoginRateLimit < 1 {
+			return fmt.Errorf("auth login rate limit must be positive, got %d", c.Auth.LoginRateLimit)
+		}
+		if c.Auth.RegisterRateLimit < 1 {
+			return fmt.Errorf("auth register rate limit must be positive, got %d", c.Auth.RegisterRateLimit)
+		}
+		if c.Auth.RefreshRateLimit < 1 {
+			return fmt.Errorf("auth refresh rate limit must be positive, got %d", c.Auth.RefreshRateLimit)
 		}
 	}
 	return nil

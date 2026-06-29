@@ -67,10 +67,33 @@ func (m *mockUserRepo) Update(_ context.Context, id bson.ObjectID, fields bson.M
 	if v, ok := fields["password_hash"].(string); ok {
 		u.PasswordHash = v
 	}
+	if v, ok := fields["display_name"].(string); ok {
+		u.DisplayName = v
+	}
+	if v, ok := fields["refresh_token_hash"].(string); ok {
+		u.RefreshTokenHash = v
+	}
 	if v, ok := fields["last_login_at"].(time.Time); ok {
 		u.LastLoginAt = &v
 	}
 	return u, nil
+}
+func (m *mockUserRepo) SetRefreshTokenHash(_ context.Context, id bson.ObjectID, hash string) (*model.User, error) {
+	u, ok := m.byID[id.Hex()]
+	if !ok {
+		return nil, repository.ErrNotFound
+	}
+	u.RefreshTokenHash = hash
+	return u, nil
+}
+func (m *mockUserRepo) BumpTokenVersion(_ context.Context, id bson.ObjectID) (int, error) {
+	u, ok := m.byID[id.Hex()]
+	if !ok {
+		return 0, repository.ErrNotFound
+	}
+	u.TokenVersion++
+	u.RefreshTokenHash = ""
+	return u.TokenVersion, nil
 }
 func (m *mockUserRepo) Delete(_ context.Context, id bson.ObjectID) error {
 	u, ok := m.byID[id.Hex()]
@@ -269,6 +292,150 @@ func TestAuthService_RefreshRejectsAccessToken(t *testing.T) {
 		RefreshToken: tokens.AccessToken,
 	}); !errors.Is(err, ErrUnauthorized) {
 		t.Fatalf("err = %v, want ErrUnauthorized", err)
+	}
+}
+
+// TestAuthService_RefreshRotatesToken verifies that a successful refresh issues a
+// brand-new refresh token AND invalidates the one just used (rotation): replaying
+// the old token after a refresh must fail.
+func TestAuthService_RefreshRotatesToken(t *testing.T) {
+	repo := newMockUserRepo()
+	svc := newTestAuthService(t, repo, defaultThrottle())
+	if _, err := svc.Register(context.Background(), model.RegisterRequest{
+		Email: "user@x.com", Username: "user", Password: "longenoughpassword",
+	}); err != nil {
+		t.Fatal(err)
+	}
+	_, tokens, err := svc.Login(context.Background(), model.LoginRequest{
+		Email: "user@x.com", Password: "longenoughpassword",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	// First refresh succeeds and rotates the token.
+	_, newTokens, err := svc.Refresh(context.Background(), model.RefreshRequest{RefreshToken: tokens.RefreshToken})
+	if err != nil {
+		t.Fatalf("first Refresh() error = %v", err)
+	}
+	if newTokens.RefreshToken == tokens.RefreshToken {
+		t.Fatal("refresh did not rotate the refresh token")
+	}
+
+	// The brand-new token works once.
+	if _, _, err := svc.Refresh(context.Background(), model.RefreshRequest{RefreshToken: newTokens.RefreshToken}); err != nil {
+		t.Fatalf("refresh with the rotated token should succeed: %v", err)
+	}
+}
+
+// TestAuthService_RefreshReuseDetectionRevokesFamily verifies theft handling: when
+// an already-consumed (rotated-away) refresh token is replayed, the whole token
+// family is revoked by bumping the user's token version, so even the legitimate
+// current token stops working and the user must re-authenticate.
+func TestAuthService_RefreshReuseDetectionRevokesFamily(t *testing.T) {
+	repo := newMockUserRepo()
+	svc := newTestAuthService(t, repo, defaultThrottle())
+	u, err := svc.Register(context.Background(), model.RegisterRequest{
+		Email: "user@x.com", Username: "user", Password: "longenoughpassword",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, tokens, err := svc.Login(context.Background(), model.LoginRequest{
+		Email: "user@x.com", Password: "longenoughpassword",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	verBefore := repo.byID[u.ID.Hex()].TokenVersion
+
+	// Legitimate refresh: consumes the original token, issues a new one.
+	_, current, err := svc.Refresh(context.Background(), model.RefreshRequest{RefreshToken: tokens.RefreshToken})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	// Attacker replays the ORIGINAL (now consumed) token: must be rejected AND must
+	// revoke the family by bumping the token version.
+	if _, _, err := svc.Refresh(context.Background(), model.RefreshRequest{RefreshToken: tokens.RefreshToken}); !errors.Is(err, ErrUnauthorized) {
+		t.Fatalf("reused refresh token err = %v, want ErrUnauthorized", err)
+	}
+	if got := repo.byID[u.ID.Hex()].TokenVersion; got <= verBefore {
+		t.Fatalf("token version = %d, want it bumped above %d after reuse detection", got, verBefore)
+	}
+
+	// The legitimate user's current token is now also dead (family revoked).
+	if _, _, err := svc.Refresh(context.Background(), model.RefreshRequest{RefreshToken: current.RefreshToken}); !errors.Is(err, ErrUnauthorized) {
+		t.Fatalf("current token after family revocation err = %v, want ErrUnauthorized", err)
+	}
+}
+
+// TestAuthService_RefreshRejectsStaleTokenVersion verifies the tokenVersion gate:
+// once an admin action (here, a disable via UpdateUser) bumps the version, a
+// previously issued refresh token is rejected — the force-logout guarantee.
+func TestAuthService_RefreshRejectsStaleTokenVersion(t *testing.T) {
+	repo := newMockUserRepo()
+	svc := newTestAuthService(t, repo, defaultThrottle())
+	u, err := svc.Register(context.Background(), model.RegisterRequest{
+		Email: "user@x.com", Username: "user", Password: "longenoughpassword",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, tokens, err := svc.Login(context.Background(), model.LoginRequest{
+		Email: "user@x.com", Password: "longenoughpassword",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	// An admin bumps the version out-of-band (e.g. password reset / disable).
+	if _, err := repo.BumpTokenVersion(context.Background(), u.ID); err != nil {
+		t.Fatal(err)
+	}
+
+	if _, _, err := svc.Refresh(context.Background(), model.RefreshRequest{RefreshToken: tokens.RefreshToken}); !errors.Is(err, ErrUnauthorized) {
+		t.Fatalf("refresh with stale token version err = %v, want ErrUnauthorized", err)
+	}
+}
+
+// TestAuthService_UpdateUserRevokesSessions verifies that role/active/password
+// changes bump the token version (forcing logout) and that an admin cannot
+// demote or deactivate their own account.
+func TestAuthService_UpdateUserRevokesSessions(t *testing.T) {
+	repo := newMockUserRepo()
+	svc := newTestAuthService(t, repo, defaultThrottle())
+	target, err := svc.Register(context.Background(), model.RegisterRequest{
+		Email: "target@x.com", Username: "target", Password: "longenoughpassword",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	admin, err := svc.CreateUser(context.Background(), model.CreateUserRequest{
+		Email: "admin@x.com", Username: "admin", Password: "longenoughpassword", Role: model.UserRoleAdmin,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	verBefore := repo.byID[target.ID.Hex()].TokenVersion
+	role := model.UserRoleOperator
+	if _, err := svc.UpdateUser(context.Background(), admin.ID.Hex(), target.ID.Hex(), model.UpdateUserRequest{Role: &role}); err != nil {
+		t.Fatalf("UpdateUser() error = %v", err)
+	}
+	if got := repo.byID[target.ID.Hex()].TokenVersion; got <= verBefore {
+		t.Fatalf("token version = %d, want bumped above %d after a role change", got, verBefore)
+	}
+
+	// Self-demotion is blocked.
+	viewer := model.UserRoleViewer
+	if _, err := svc.UpdateUser(context.Background(), admin.ID.Hex(), admin.ID.Hex(), model.UpdateUserRequest{Role: &viewer}); !errors.Is(err, ErrInvalidInput) {
+		t.Fatalf("self-demotion err = %v, want ErrInvalidInput", err)
+	}
+	// Self-deactivation is blocked.
+	inactive := false
+	if _, err := svc.UpdateUser(context.Background(), admin.ID.Hex(), admin.ID.Hex(), model.UpdateUserRequest{IsActive: &inactive}); !errors.Is(err, ErrInvalidInput) {
+		t.Fatalf("self-deactivation err = %v, want ErrInvalidInput", err)
 	}
 }
 

@@ -23,7 +23,7 @@ type AuthService interface {
 	GetByID(ctx context.Context, id string) (*model.User, error)
 	CreateUser(ctx context.Context, req model.CreateUserRequest) (*model.User, error)
 	ListUsers(ctx context.Context, p repository.UserListParams) ([]model.User, int64, error)
-	UpdateUser(ctx context.Context, id string, req model.UpdateUserRequest) (*model.User, error)
+	UpdateUser(ctx context.Context, actorID, id string, req model.UpdateUserRequest) (*model.User, error)
 	DeleteUser(ctx context.Context, id string) error
 }
 
@@ -41,13 +41,37 @@ func NewAuthHandler(svc AuthService, tokenMgr *auth.TokenManager) *AuthHandler {
 	return &AuthHandler{svc: svc, tokenMgr: tokenMgr}
 }
 
+// AuthRateLimiters bundles the per-route rate-limit middleware applied to the
+// public auth endpoints. Each is keyed by client IP. login/register are strict
+// (they gate credential stuffing and registration floods); refresh is looser
+// because a legitimate client refreshes frequently. A nil guard means "no limit",
+// which keeps the handler usable in tests and in auth-disabled steps.
+type AuthRateLimiters struct {
+	Login    fiber.Handler
+	Register fiber.Handler
+	Refresh  fiber.Handler
+}
+
 // RegisterPublic mounts the unauthenticated auth endpoints (register, login,
-// refresh). These must NOT sit behind the auth middleware.
-func (h *AuthHandler) RegisterPublic(r fiber.Router) {
+// refresh). These must NOT sit behind the auth middleware. Per-route, IP-keyed
+// rate limiters from rl are applied in front of each handler as the first line of
+// defence; the per-account login throttle remains in the service as
+// defence-in-depth.
+func (h *AuthHandler) RegisterPublic(r fiber.Router, rl AuthRateLimiters) {
 	g := r.Group("/auth")
-	g.Post("/register", h.Register)
-	g.Post("/login", h.Login)
-	g.Post("/refresh", h.Refresh)
+	g.Post("/register", withGuard(rl.Register, h.Register)...)
+	g.Post("/login", withGuard(rl.Login, h.Login)...)
+	g.Post("/refresh", withGuard(rl.Refresh, h.Refresh)...)
+}
+
+// withGuard prepends an optional guard middleware to a handler, returning the
+// variadic handler chain Fiber's Post expects. A nil guard yields just the
+// handler.
+func withGuard(guard fiber.Handler, h fiber.Handler) []fiber.Handler {
+	if guard == nil {
+		return []fiber.Handler{h}
+	}
+	return []fiber.Handler{guard, h}
 }
 
 // RegisterMe mounts the authenticated profile endpoint. Mount it behind the auth
@@ -200,7 +224,8 @@ func (h *AuthHandler) GetUser(c *fiber.Ctx) error {
 	return c.Status(fiber.StatusOK).JSON(fiber.Map{"data": user})
 }
 
-// UpdateUser handles PATCH /users/:id (admin only).
+// UpdateUser handles PATCH /users/:id (admin only). The acting admin's id is
+// passed to the service so it can block self-demotion / self-deactivation.
 func (h *AuthHandler) UpdateUser(c *fiber.Ctx) error {
 	var req model.UpdateUserRequest
 	if err := c.BodyParser(&req); err != nil {
@@ -209,7 +234,11 @@ func (h *AuthHandler) UpdateUser(c *fiber.Ctx) error {
 	if err := validate.Struct(req); err != nil {
 		return writeValidationError(c, err)
 	}
-	user, err := h.svc.UpdateUser(c.UserContext(), c.Params("id"), req)
+	var actorID string
+	if p, ok := auth.PrincipalFrom(c); ok {
+		actorID = p.UserID
+	}
+	user, err := h.svc.UpdateUser(c.UserContext(), actorID, c.Params("id"), req)
 	if err != nil {
 		return mapAuthError(c, err)
 	}

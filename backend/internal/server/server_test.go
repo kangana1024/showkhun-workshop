@@ -4,12 +4,14 @@ import (
 	"context"
 	"io"
 	"net/http/httptest"
+	"strings"
 	"testing"
 	"time"
 
 	"github.com/kangana1024/showkhun-workshop/backend/internal/auth"
 	"github.com/kangana1024/showkhun-workshop/backend/internal/handler"
 	"github.com/kangana1024/showkhun-workshop/backend/internal/model"
+	"github.com/kangana1024/showkhun-workshop/backend/internal/ratelimit"
 	"github.com/kangana1024/showkhun-workshop/backend/internal/repository"
 
 	"github.com/gofiber/fiber/v2"
@@ -39,7 +41,7 @@ func (stubAuthService) CreateUser(context.Context, model.CreateUserRequest) (*mo
 func (stubAuthService) ListUsers(context.Context, repository.UserListParams) ([]model.User, int64, error) {
 	return nil, 0, nil
 }
-func (stubAuthService) UpdateUser(context.Context, string, model.UpdateUserRequest) (*model.User, error) {
+func (stubAuthService) UpdateUser(context.Context, string, string, model.UpdateUserRequest) (*model.User, error) {
 	return &model.User{ID: bson.NewObjectID()}, nil
 }
 func (stubAuthService) DeleteUser(context.Context, string) error { return nil }
@@ -72,7 +74,7 @@ func buildRoutedApp(t *testing.T, tm *auth.TokenManager) *fiber.App {
 	v1 := app.Group("/api/v1")
 
 	ah := handler.NewAuthHandler(stubAuthService{}, tm)
-	ah.RegisterPublic(v1)
+	ah.RegisterPublic(v1, handler.AuthRateLimiters{})
 
 	deps := Dependencies{AuthEnabled: true, TokenManager: tm}
 	protected := protectedRouter(v1, deps)
@@ -145,6 +147,50 @@ func TestProtectedRoutes_RBACMatrix(t *testing.T) {
 				t.Fatalf("%s %s = %d, want %d", tt.method, tt.path, got, tt.want)
 			}
 		})
+	}
+}
+
+// TestAuthEndpointsRateLimited proves the IP-keyed rate limiter is wired onto the
+// public auth endpoints: a burst of login attempts past the limit returns 429
+// from the limiter (before the handler runs), and the limit is per-IP.
+func TestAuthEndpointsRateLimited(t *testing.T) {
+	tm := newTestTokenManager(t)
+	// ProxyHeader makes c.IP() read X-Forwarded-For so the test can drive distinct
+	// client IPs deterministically (app.Test's connection has no real RemoteAddr).
+	app := fiber.New(fiber.Config{ProxyHeader: fiber.HeaderXForwardedFor})
+	v1 := app.Group("/api/v1")
+	ah := handler.NewAuthHandler(stubAuthService{}, tm)
+	ah.RegisterPublic(v1, handler.AuthRateLimiters{
+		Login:    ratelimit.FiberMiddleware(3, time.Minute),
+		Register: ratelimit.FiberMiddleware(3, time.Minute),
+		Refresh:  ratelimit.FiberMiddleware(3, time.Minute),
+	})
+
+	post := func(ip string) int {
+		req := httptest.NewRequest(fiber.MethodPost, "/api/v1/auth/login",
+			strings.NewReader(`{"email":"a@b.com","password":"longenoughpassword"}`))
+		req.Header.Set(fiber.HeaderContentType, fiber.MIMEApplicationJSON)
+		req.Header.Set(fiber.HeaderXForwardedFor, ip)
+		resp, err := app.Test(req, -1)
+		if err != nil {
+			t.Fatalf("app.Test() error = %v", err)
+		}
+		defer func() { _ = resp.Body.Close() }()
+		_, _ = io.Copy(io.Discard, resp.Body)
+		return resp.StatusCode
+	}
+
+	for i := 0; i < 3; i++ {
+		if got := post("203.0.113.7"); got == fiber.StatusTooManyRequests {
+			t.Fatalf("request %d was rate-limited too early (got 429)", i+1)
+		}
+	}
+	if got := post("203.0.113.7"); got != fiber.StatusTooManyRequests {
+		t.Fatalf("4th login from same IP = %d, want 429", got)
+	}
+	// A different IP is unaffected by the first IP's exhausted bucket.
+	if got := post("203.0.113.8"); got == fiber.StatusTooManyRequests {
+		t.Fatalf("different IP = %d, want not 429 (independent bucket)", got)
 	}
 }
 

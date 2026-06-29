@@ -2,6 +2,9 @@ package service
 
 import (
 	"context"
+	"crypto/sha256"
+	"crypto/subtle"
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"strings"
@@ -96,12 +99,14 @@ func (s *AuthService) Login(ctx context.Context, req model.LoginRequest) (*model
 
 	s.throttle.recordSuccess(key)
 
-	tokens, err := s.tokens.Issue(user)
+	tokens, err := s.issueAndStore(ctx, user)
 	if err != nil {
 		return nil, auth.IssuedTokens{}, err
 	}
 
-	// Best-effort last-login stamp; a failure here must not fail the login.
+	// Best-effort last-login stamp; a failure here must not fail the login. Re-read
+	// the user afterwards so the returned doc reflects both the new refresh-token
+	// hash (set by issueAndStore) and the timestamp.
 	now := s.now().UTC()
 	if updated, uerr := s.repo.Update(ctx, user.ID, bson.M{"last_login_at": now}); uerr == nil {
 		user = updated
@@ -110,10 +115,39 @@ func (s *AuthService) Login(ctx context.Context, req model.LoginRequest) (*model
 	return user, tokens, nil
 }
 
-// Refresh exchanges a valid refresh token for a fresh access + refresh pair. The
-// user's current role is re-read from the database so a role change (or an
-// account being deactivated) takes effect on the next refresh rather than
-// lingering for the life of a long-lived token.
+// issueAndStore mints a token pair for user and persists the hash of the new
+// refresh token's jti as the user's current (rotation) token. The returned user
+// pointer's RefreshTokenHash is updated in place to match.
+func (s *AuthService) issueAndStore(ctx context.Context, user *model.User) (auth.IssuedTokens, error) {
+	tokens, err := s.tokens.Issue(user)
+	if err != nil {
+		return auth.IssuedTokens{}, err
+	}
+	hash := hashJTI(tokens.RefreshJTI)
+	if _, err := s.repo.SetRefreshTokenHash(ctx, user.ID, hash); err != nil {
+		return auth.IssuedTokens{}, err
+	}
+	user.RefreshTokenHash = hash
+	return tokens, nil
+}
+
+// Refresh exchanges a valid refresh token for a fresh access + refresh pair,
+// rotating the refresh token and detecting reuse. The user's current role is
+// re-read from the database so a role change (or deactivation) takes effect on
+// the next refresh rather than lingering for the life of a long-lived token.
+//
+// Security model:
+//   - The token's `ver` claim must equal the user's current TokenVersion. An
+//     admin disable, role/password change or a detected theft bumps TokenVersion,
+//     instantly invalidating every previously issued refresh token (forced logout).
+//   - The token is rotated: the presented token's jti must hash to the user's
+//     stored RefreshTokenHash (i.e. it is the CURRENT refresh token). On success a
+//     brand-new refresh token is issued and stored, retiring the old one.
+//   - Reuse detection: if a syntactically valid, in-version refresh token is
+//     presented whose jti does NOT match the stored hash, it is an already-rotated
+//     (consumed) token being replayed — treated as theft. The whole family is
+//     revoked by bumping TokenVersion, so neither the attacker's nor the victim's
+//     outstanding tokens work; both must re-authenticate.
 func (s *AuthService) Refresh(ctx context.Context, req model.RefreshRequest) (*model.User, auth.IssuedTokens, error) {
 	claims, err := s.tokens.Verify(req.RefreshToken, auth.RefreshToken)
 	if err != nil {
@@ -133,7 +167,26 @@ func (s *AuthService) Refresh(ctx context.Context, req model.RefreshRequest) (*m
 	if !user.IsActive {
 		return nil, auth.IssuedTokens{}, ErrUnauthorized
 	}
-	tokens, err := s.tokens.Issue(user)
+
+	// Token version gate: a stale version means the family was revoked (disable,
+	// role/password change, or a prior theft detection). Reject without rotating.
+	if claims.Ver != user.TokenVersion {
+		return nil, auth.IssuedTokens{}, ErrUnauthorized
+	}
+
+	// Rotation + reuse detection. Compare the presented jti's hash against the
+	// stored current-token hash in constant time. A mismatch on an otherwise valid,
+	// in-version token means a consumed token is being replayed — revoke the family.
+	presented := hashJTI(claims.ID)
+	if user.RefreshTokenHash == "" || !constantTimeEqual(presented, user.RefreshTokenHash) {
+		// Treat as theft: bump the version so every outstanding token (the attacker's
+		// and the legitimate user's) is invalidated. Best-effort; either way the
+		// refresh is refused.
+		_, _ = s.repo.BumpTokenVersion(ctx, oid)
+		return nil, auth.IssuedTokens{}, ErrUnauthorized
+	}
+
+	tokens, err := s.issueAndStore(ctx, user)
 	if err != nil {
 		return nil, auth.IssuedTokens{}, err
 	}
@@ -181,25 +234,44 @@ func (s *AuthService) ListUsers(ctx context.Context, p repository.UserListParams
 }
 
 // UpdateUser applies an admin edit. A new password is re-hashed; the plaintext
-// is never persisted.
-func (s *AuthService) UpdateUser(ctx context.Context, id string, req model.UpdateUserRequest) (*model.User, error) {
+// is never persisted. Changes that affect a session's trust — role, active state
+// or password — also bump the user's token_version, so any outstanding refresh
+// tokens are revoked and the change cannot be circumvented by an old token. The
+// actorID (the admin performing the edit) is used to prevent an admin from
+// stripping their own admin role or deactivating themselves, which would risk
+// locking the platform out of administration.
+func (s *AuthService) UpdateUser(ctx context.Context, actorID, id string, req model.UpdateUserRequest) (*model.User, error) {
 	oid, err := bson.ObjectIDFromHex(id)
 	if err != nil {
 		return nil, fmt.Errorf("%w: id is not a valid id", ErrInvalidInput)
 	}
 
+	// Self-protection: an admin must not demote or deactivate their own account.
+	// Without this guard the last admin could accidentally lock everyone out.
+	if actorID == id {
+		if req.Role != nil && *req.Role != model.UserRoleAdmin {
+			return nil, fmt.Errorf("%w: you cannot remove your own admin role", ErrInvalidInput)
+		}
+		if req.IsActive != nil && !*req.IsActive {
+			return nil, fmt.Errorf("%w: you cannot deactivate your own account", ErrInvalidInput)
+		}
+	}
+
 	fields := bson.M{}
+	revokeSessions := false
 	if req.Role != nil {
 		if !req.Role.Valid() {
 			return nil, fmt.Errorf("%w: invalid role", ErrInvalidInput)
 		}
 		fields["role"] = *req.Role
+		revokeSessions = true
 	}
 	if req.DisplayName != nil {
 		fields["display_name"] = *req.DisplayName
 	}
 	if req.IsActive != nil {
 		fields["is_active"] = *req.IsActive
+		revokeSessions = true
 	}
 	if req.Password != nil {
 		hash, herr := s.hasher.Hash(*req.Password)
@@ -207,11 +279,21 @@ func (s *AuthService) UpdateUser(ctx context.Context, id string, req model.Updat
 			return nil, herr
 		}
 		fields["password_hash"] = hash
+		revokeSessions = true
 	}
 
 	user, err := s.repo.Update(ctx, oid, fields)
 	if err != nil {
 		return nil, mapRepoError(err)
+	}
+
+	// Revoke outstanding sessions after a trust-affecting change. The new
+	// token_version is reflected on the returned user.
+	if revokeSessions {
+		if ver, berr := s.repo.BumpTokenVersion(ctx, oid); berr == nil {
+			user.TokenVersion = ver
+			user.RefreshTokenHash = ""
+		}
 	}
 	return user, nil
 }
@@ -289,6 +371,19 @@ func normalizeEmail(email string) string {
 // throttleKey derives the lockout key from the login identifier.
 func throttleKey(email string) string {
 	return normalizeEmail(email)
+}
+
+// hashJTI returns the SHA-256 hex digest of a refresh token's jti. Only the hash
+// is persisted, so a database read cannot reconstruct a usable refresh token.
+func hashJTI(jti string) string {
+	sum := sha256.Sum256([]byte(jti))
+	return hex.EncodeToString(sum[:])
+}
+
+// constantTimeEqual compares two equal-length hex digests without leaking timing
+// information about how far they match.
+func constantTimeEqual(a, b string) bool {
+	return subtle.ConstantTimeCompare([]byte(a), []byte(b)) == 1
 }
 
 // dummyHash is a precomputed argon2id hash of a random value. Verifying against

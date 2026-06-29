@@ -38,6 +38,8 @@ func TestLoadFromEnv(t *testing.T) {
 	t.Setenv("APP_PORT", "8080")
 	t.Setenv("APP_HOST", "127.0.0.1")
 	t.Setenv("APP_AUTH_JWT_SECRET", "test-secret-at-least-32-bytes-long-xx")
+	// Production rejects a wildcard CORS origin, so supply an explicit allowlist.
+	t.Setenv("APP_CORS_ALLOW_ORIGINS", "https://app.example.com")
 
 	cfg, err := Load()
 	if err != nil {
@@ -84,4 +86,34 @@ func TestAuthDisabledNeedsNoSecret(t *testing.T) {
 	if _, err := Load(); err != nil {
 		t.Fatalf("Load() with auth disabled returned error: %v", err)
 	}
+}
+
+// TestCORSWildcardRejectedInProduction locks in the P2-2 guard: a wildcard CORS
+// origin is refused in production but accepted in development.
+func TestCORSWildcardRejectedInProduction(t *testing.T) {
+	t.Setenv("APP_AUTH_JWT_SECRET", "test-secret-at-least-32-bytes-long-xx")
+
+	t.Run("production wildcard rejected", func(t *testing.T) {
+		t.Setenv("APP_ENV", "production")
+		t.Setenv("APP_CORS_ALLOW_ORIGINS", "*")
+		if _, err := Load(); err == nil {
+			t.Fatal("Load() accepted CORS \"*\" in production, want error")
+		}
+	})
+
+	t.Run("production explicit allowlist accepted", func(t *testing.T) {
+		t.Setenv("APP_ENV", "production")
+		t.Setenv("APP_CORS_ALLOW_ORIGINS", "https://app.example.com")
+		if _, err := Load(); err != nil {
+			t.Fatalf("Load() rejected an explicit prod allowlist: %v", err)
+		}
+	})
+
+	t.Run("development wildcard accepted", func(t *testing.T) {
+		t.Setenv("APP_ENV", "development")
+		t.Setenv("APP_CORS_ALLOW_ORIGINS", "*")
+		if _, err := Load(); err != nil {
+			t.Fatalf("Load() rejected CORS \"*\" in development: %v", err)
+		}
+	})
 }
