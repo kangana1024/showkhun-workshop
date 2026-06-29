@@ -1,0 +1,15 @@
+{
+  "name": "showkhun-e2e",
+  "version": "0.1.0",
+  "description": "Playwright end-to-end tests that drive the ShowKhun admin console and capture full-page screenshots of every screen.",
+  "type": "module",
+  "private": true,
+  "scripts": {
+    "test": "playwright test",
+    "test:admin": "playwright test admin",
+    "report": "playwright show-report"
+  },
+  "devDependencies": {
+    "@playwright/test": "1.61.1"
+  }
+}
