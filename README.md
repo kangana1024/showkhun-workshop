@@ -64,9 +64,10 @@ showkhun-workshop/
 │   │   ├── model/                # domain entities (Device, User, Group, AlertRule)
 │   │   ├── validate/             # shared validator (go-playground/validator)
 │   │   ├── repository/           # persistence interfaces + MongoDB impl (mongo/)
-│   │   ├── service/              # business logic (device CRUD/bulk) + unit tests
-│   │   ├── handler/              # thin HTTP handlers (device routes)
+│   │   ├── service/              # business logic (device CRUD, sensor ingest) + tests
+│   │   ├── handler/              # thin HTTP handlers (device + sensor routes)
 │   │   ├── httpx/                # shared JSON error/list envelope helpers
+│   │   ├── ratelimit/            # per-device token-bucket rate limiter + tests
 │   │   └── server/               # ประกอบ Fiber app + middleware + routes
 │   ├── Dockerfile                # multi-stage build → distroless
 │   ├── .env.example
@@ -185,6 +186,38 @@ curl "http://localhost:3000/api/v1/devices?type=motion&sort=name&limit=20"
 
 ---
 
+## Sensor Ingestion API (REST → InfluxDB)
+
+ส่ง sensor telemetry เข้าระบบผ่าน `/api/v1/sensors` แล้ว backend จะ validate กับ
+device registry (MongoDB), เติม tag (`device_id`, `device_type`, `group_id`) ให้
+อัตโนมัติ แล้วเขียนลง InfluxDB measurement `sensor_data`
+
+| Method | Path | ทำอะไร |
+|--------|------|--------|
+| `POST` | `/api/v1/sensors/data`       | ส่งค่าทีละ reading |
+| `POST` | `/api/v1/sensors/data/batch` | ส่งหลาย readings พร้อมกัน (validate ทั้งชุดก่อนเขียน) |
+
+- `fields` = ค่าตัวเลขที่วัดได้ (เก็บเป็น Influx fields), `tags` = label ที่ cardinality
+  ต่ำ (เก็บเป็น Influx tags) — แยกตามหลัก time-series ที่ถูกต้อง
+- มี **per-device rate limiting** (token bucket): แต่ละ device ส่งได้ไม่เกิน
+  `APP_INGEST_RATE_LIMIT` ครั้งต่อ `APP_INGEST_RATE_WINDOW` มิฉะนั้นตอบ HTTP 429
+  โดย device แต่ละตัวมี bucket แยกกัน
+- device ที่ไม่ได้ลงทะเบียน → 404, device ที่ถูก disable → 403
+
+```bash
+# ส่งค่าเดียว
+curl -X POST http://localhost:3000/api/v1/sensors/data \
+  -H 'Content-Type: application/json' \
+  -d '{"device_id":"sensor-temp-001","fields":{"temperature":25.5,"humidity":60.2},"tags":{"location":"room-a"}}'
+
+# ส่งเป็น batch
+curl -X POST http://localhost:3000/api/v1/sensors/data/batch \
+  -H 'Content-Type: application/json' \
+  -d '{"readings":[{"device_id":"sensor-temp-001","fields":{"temperature":26}}]}'
+```
+
+---
+
 ## พอร์ตที่ใช้ (Service Ports)
 
 | Service | Port | หมายเหตุ |
@@ -209,6 +242,7 @@ curl "http://localhost:3000/api/v1/devices?type=motion&sort=name&limit=20"
 | MongoDB server | `mongo:8.0.16` (8.0 LTS) |
 | MongoDB Go driver | `go.mongodb.org/mongo-driver/v2` v2.7.0 |
 | Validation | `github.com/go-playground/validator/v10` v10.30.3 |
+| InfluxDB Go client | `github.com/influxdata/influxdb-client-go/v2` v2.14.0 |
 | MQTT broker | `eclipse-mosquitto:2.0.22` |
 | Time-series DB | `influxdb:2.7.12` |
 | Metrics agent | `telegraf:1.39.0` |

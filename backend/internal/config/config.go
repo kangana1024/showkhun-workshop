@@ -37,6 +37,12 @@ type Config struct {
 
 	// Mongo holds the MongoDB connection settings.
 	Mongo MongoConfig
+
+	// Influx holds the InfluxDB connection settings.
+	Influx InfluxConfig
+
+	// Ingest holds sensor-ingestion tunables (rate limiting, batch limits).
+	Ingest IngestConfig
 }
 
 // MongoConfig holds the settings used to connect to MongoDB.
@@ -61,6 +67,39 @@ type MongoConfig struct {
 
 	// OperationTimeout is the default deadline applied to individual queries.
 	OperationTimeout time.Duration
+}
+
+// InfluxConfig holds the settings used to connect to InfluxDB 2.x.
+type InfluxConfig struct {
+	// URL is the InfluxDB HTTP endpoint, e.g. http://localhost:8086.
+	URL string
+
+	// Token authenticates against InfluxDB. It is sourced from the environment
+	// and never hard-coded.
+	Token string
+
+	// Org and Bucket name the target organisation and bucket for writes.
+	Org    string
+	Bucket string
+
+	// Measurement is the measurement name sensor readings are written under.
+	Measurement string
+
+	// WriteTimeout bounds the HTTP request issued for a single write.
+	WriteTimeout time.Duration
+}
+
+// IngestConfig holds sensor-ingestion tunables.
+type IngestConfig struct {
+	// RateLimit is the maximum number of ingestion requests a single device may
+	// make within RateWindow before receiving HTTP 429.
+	RateLimit int
+
+	// RateWindow is the sliding window over which RateLimit is enforced.
+	RateWindow time.Duration
+
+	// MaxBatchSize caps how many readings a single batch request may carry.
+	MaxBatchSize int
 }
 
 // Load reads configuration from the environment, applying sensible defaults so
@@ -105,6 +144,20 @@ func Load() (*Config, error) {
 	v.SetDefault("MONGO_SERVER_SELECTION_TIMEOUT", "5s")
 	v.SetDefault("MONGO_OPERATION_TIMEOUT", "10s")
 
+	// InfluxDB. Defaults target the local docker-compose stack; the token must be
+	// supplied via APP_INFLUX_TOKEN (matches infra/.env.example) in real use.
+	v.SetDefault("INFLUX_URL", "http://localhost:8086")
+	v.SetDefault("INFLUX_TOKEN", "dev-influx-token-change-me")
+	v.SetDefault("INFLUX_ORG", "showkhun")
+	v.SetDefault("INFLUX_BUCKET", "iot_workshop")
+	v.SetDefault("INFLUX_MEASUREMENT", "sensor_data")
+	v.SetDefault("INFLUX_WRITE_TIMEOUT", "5s")
+
+	// Ingestion tunables.
+	v.SetDefault("INGEST_RATE_LIMIT", 120)
+	v.SetDefault("INGEST_RATE_WINDOW", "1m")
+	v.SetDefault("INGEST_MAX_BATCH_SIZE", 500)
+
 	cfg := &Config{
 		Env:              v.GetString("ENV"),
 		Host:             v.GetString("HOST"),
@@ -122,6 +175,19 @@ func Load() (*Config, error) {
 			ConnectTimeout:         v.GetDuration("MONGO_CONNECT_TIMEOUT"),
 			ServerSelectionTimeout: v.GetDuration("MONGO_SERVER_SELECTION_TIMEOUT"),
 			OperationTimeout:       v.GetDuration("MONGO_OPERATION_TIMEOUT"),
+		},
+		Influx: InfluxConfig{
+			URL:          v.GetString("INFLUX_URL"),
+			Token:        v.GetString("INFLUX_TOKEN"),
+			Org:          v.GetString("INFLUX_ORG"),
+			Bucket:       v.GetString("INFLUX_BUCKET"),
+			Measurement:  v.GetString("INFLUX_MEASUREMENT"),
+			WriteTimeout: v.GetDuration("INFLUX_WRITE_TIMEOUT"),
+		},
+		Ingest: IngestConfig{
+			RateLimit:    v.GetInt("INGEST_RATE_LIMIT"),
+			RateWindow:   v.GetDuration("INGEST_RATE_WINDOW"),
+			MaxBatchSize: v.GetInt("INGEST_MAX_BATCH_SIZE"),
 		},
 	}
 
@@ -157,6 +223,21 @@ func (c *Config) validate() error {
 	if c.Mongo.MaxPoolSize > 0 && c.Mongo.MinPoolSize > c.Mongo.MaxPoolSize {
 		return fmt.Errorf("mongo min pool size %d must not exceed max pool size %d",
 			c.Mongo.MinPoolSize, c.Mongo.MaxPoolSize)
+	}
+	if strings.TrimSpace(c.Influx.URL) == "" {
+		return fmt.Errorf("influx URL must not be empty")
+	}
+	if strings.TrimSpace(c.Influx.Bucket) == "" {
+		return fmt.Errorf("influx bucket must not be empty")
+	}
+	if c.Ingest.RateLimit < 1 {
+		return fmt.Errorf("ingest rate limit must be positive, got %d", c.Ingest.RateLimit)
+	}
+	if c.Ingest.RateWindow <= 0 {
+		return fmt.Errorf("ingest rate window must be positive, got %s", c.Ingest.RateWindow)
+	}
+	if c.Ingest.MaxBatchSize < 1 {
+		return fmt.Errorf("ingest max batch size must be positive, got %d", c.Ingest.MaxBatchSize)
 	}
 	return nil
 }
