@@ -38,6 +38,50 @@ Lynx renders through the native LynxExplorer app (iOS/Android). Run `npm run dev
 and scan the printed QR code with LynxExplorer to load the bundle on a device or
 simulator. The web/CI gates used here are `typecheck`, `lint`, and `build`.
 
+## Screenshots
+
+The admin console is screenshotted end-to-end with Playwright (see `../e2e`).
+The mobile app **cannot** currently be captured that way — see below — so
+screenshots are taken manually from LynxExplorer.
+
+### Why there are no automated (headless web) mobile screenshots
+
+Lynx does ship an official "Lynx for Web" runtime (`@lynx-js/web-core` +
+`@lynx-js/web-elements`, both already present transitively), and a web build is
+possible by adding a `web` environment to rspeedy; it emits a `main.web.bundle`
+that `<lynx-view url="...">` runs in a browser. That path was attempted: the web
+bundle builds and the web runtime loads and executes it.
+
+It does **not** render this app headlessly, however. The first tab
+(`DashboardScreen`) opens a realtime connection through `@lynx-js/websocket` on
+mount, which resolves `NativeModules.LynxWebSocketModule`. The Lynx web runtime
+does not provide that native module, so the worker throws
+`WebSocket is not found …` during the initial render and the screen stays blank.
+Making it render on the web would require authoring a custom
+`LynxWebSocketModule` web shim (wired via `<lynx-view>`'s `nativeModulesMap`)
+that bridges to the browser's `WebSocket`, and likely guarding other
+native-only APIs — i.e. real code changes, not a config tweak. That is out of
+scope for the screenshot task, so **no mobile screenshots are fabricated**.
+
+### Manual capture procedure (LynxExplorer)
+
+1. Start the backend (`make run` from the repo root) and the infra stack
+   (`make up`) so the app has live data.
+2. From `frontend-mobile/`, run `npm run dev`. Rspeedy prints a dev-server URL
+   and a QR code.
+3. Open **LynxExplorer**:
+   - iOS Simulator: install LynxExplorer, then open the printed
+     `lynx://…?fullscreen=true` URL (or paste the dev-server URL in the
+     Explorer's URL bar).
+   - Android emulator / physical device: scan the QR code with LynxExplorer.
+4. Navigate the bottom tabs (Dashboard → Devices → Charts/Detail → Alerts →
+   Settings) and capture each screen:
+   - iOS Simulator: `⌘S` (or `xcrun simctl io booted screenshot dash.png`).
+   - Android: `adb exec-out screencap -p > dash.png`.
+5. Drop the PNGs into `../e2e/screenshots/mobile/` using the
+   `mobile-NN-<screen>.png` naming convention, and (optionally) embed them in
+   the dev-10..14 blog posts.
+
 ## Features
 
 - Dashboard: live sensor overview over the WebSocket hub (`/api/v1/ws`), with
