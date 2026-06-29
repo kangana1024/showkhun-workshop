@@ -19,6 +19,7 @@ import (
 	"github.com/kangana1024/showkhun-workshop/backend/internal/logger"
 	repomongo "github.com/kangana1024/showkhun-workshop/backend/internal/repository/mongo"
 	"github.com/kangana1024/showkhun-workshop/backend/internal/server"
+	"github.com/kangana1024/showkhun-workshop/backend/internal/service"
 
 	"go.uber.org/zap"
 )
@@ -49,16 +50,23 @@ func main() {
 	}
 	log.Info("connected to mongodb", zap.String("database", cfg.Mongo.Database))
 
-	// Create indexes on startup so the schema is ready before traffic arrives.
+	// Build the repository layer and create indexes on startup so the schema is
+	// ready before traffic arrives.
+	deviceRepo := repomongo.NewDeviceRepository(db.Database())
 	idxCtx, idxCancel := context.WithTimeout(context.Background(), cfg.Mongo.OperationTimeout)
-	if err := repomongo.NewDeviceRepository(db.Database()).EnsureIndexes(idxCtx); err != nil {
+	if err := deviceRepo.EnsureIndexes(idxCtx); err != nil {
 		idxCancel()
 		log.Fatal("failed to ensure device indexes", zap.Error(err))
 	}
 	idxCancel()
 	log.Info("device indexes ensured")
 
-	app := server.New(cfg, log, server.Dependencies{Mongo: db})
+	deviceService := service.NewDeviceService(deviceRepo)
+
+	app := server.New(cfg, log, server.Dependencies{
+		Mongo:         db,
+		DeviceService: deviceService,
+	})
 
 	// Run the HTTP listener in its own goroutine so the main goroutine can wait
 	// for OS signals and orchestrate a graceful shutdown.

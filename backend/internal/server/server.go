@@ -7,6 +7,7 @@ import (
 
 	"github.com/kangana1024/showkhun-workshop/backend/internal/config"
 	"github.com/kangana1024/showkhun-workshop/backend/internal/database"
+	"github.com/kangana1024/showkhun-workshop/backend/internal/handler"
 	"github.com/kangana1024/showkhun-workshop/backend/internal/health"
 	appmw "github.com/kangana1024/showkhun-workshop/backend/internal/middleware"
 
@@ -23,7 +24,8 @@ const Version = "0.2.0"
 // Dependencies bundles the long-lived resources the HTTP layer needs. It is
 // assembled in main and handed to New so wiring stays in one place.
 type Dependencies struct {
-	Mongo *database.Mongo
+	Mongo         *database.Mongo
+	DeviceService handler.DeviceService
 }
 
 // New builds a fully configured Fiber application ready to be served.
@@ -62,10 +64,14 @@ func registerRoutes(app *fiber.App, deps Dependencies) {
 	// Liveness/readiness probe, intentionally outside the API version prefix.
 	app.Get("/healthz", h.Healthz)
 
-	// Versioned API surface. Feature handlers (devices, sensors, auth, ...) are
-	// added under this group in later workshop steps.
+	// Versioned API surface. Feature handlers (sensors, auth, ...) are added
+	// under this group in later workshop steps.
 	v1 := app.Group("/api/v1")
 	v1.Get("/ping", h.Ping)
+
+	if deps.DeviceService != nil {
+		handler.NewDeviceHandler(deps.DeviceService).Register(v1)
+	}
 }
 
 // errorHandler renders unhandled errors as a consistent JSON envelope and logs
