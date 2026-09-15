@@ -1,75 +1,91 @@
-import { useAuthStore, type AuthUser, type Role } from '../stores/auth'
+import { api } from '../api/endpoints'
+import { setUnauthorizedHandler } from '../api/client'
+import { useAuthStore, type AuthUser } from '../stores/auth'
+import type { AuthTokens } from '../api/types'
 
-// Local session bootstrap for the pre-auth backend.
+// Session management against the real backend auth API (step-18).
 //
-// The Go backend gains real registration/login/JWT/RBAC in step-18. Until then
-// the console runs against a local-only "demo session": the chosen identity and
-// role live in memory (seeded from sessionStorage so a refresh does not log you
-// out mid-task), and no token is sent to the backend (its routes are still
-// open). Step-18 replaces this module with calls to the auth API; the rest of
-// the app depends only on the auth store, not on this file.
+// Token storage strategy (deliberately conservative against XSS):
+//   - The ACCESS token lives in the Zustand store's in-memory state and is sent
+//     as a Bearer header by the API client. It is short-lived (~15m).
+//   - The REFRESH token is held in a module-level variable here — in memory
+//     only, never localStorage/sessionStorage and never a JS-readable cookie —
+//     so an XSS payload cannot lift a long-lived credential from storage, and a
+//     full page reload simply requires signing in again.
+// The rest of the app depends only on the auth store, not on this module.
 
-const SESSION_KEY = 'showkhun.admin.demo-session'
+let refreshToken: string | null = null
 
-interface StoredSession {
-  user: AuthUser
-}
+// Coalesce concurrent refreshes: if several API calls 401 at once we must issue
+// exactly one /auth/refresh and let them all await its result.
+let inflightRefresh: Promise<string | null> | null = null
 
-function readStored(): StoredSession | null {
-  try {
-    const raw = sessionStorage.getItem(SESSION_KEY)
-    if (!raw) return null
-    const parsed = JSON.parse(raw) as StoredSession
-    if (parsed?.user?.role) return parsed
-  } catch {
-    // Ignore malformed storage; treat as no session.
-  }
-  return null
-}
-
-function writeStored(session: StoredSession | null): void {
-  try {
-    if (session) {
-      sessionStorage.setItem(SESSION_KEY, JSON.stringify(session))
-    } else {
-      sessionStorage.removeItem(SESSION_KEY)
-    }
-  } catch {
-    // Storage may be unavailable (private mode); in-memory state still works.
+function toAuthUser(t: AuthTokens): AuthUser {
+  return {
+    id: t.user.id,
+    email: t.user.email,
+    username: t.user.username,
+    role: t.user.role,
+    display_name: t.user.display_name,
   }
 }
 
-/** A non-cryptographic placeholder token. The pre-auth backend ignores it; it
- * only exists so the in-memory token flow is exercised before step-18. */
-function demoToken(role: Role): string {
-  return `demo.${role}.${Date.now()}`
+function applyTokens(t: AuthTokens): void {
+  refreshToken = t.refresh_token
+  useAuthStore.getState().setSession(t.access_token, toAuthUser(t))
 }
 
-/** Signs in to the local demo session with the chosen role. */
-export function signInLocal(role: Role): void {
-  const user: AuthUser = {
-    id: `demo-${role}`,
-    email: `${role}@showkhun.local`,
-    username: role,
-    role,
-    display_name: `Demo ${role[0].toUpperCase()}${role.slice(1)}`,
-  }
-  writeStored({ user })
-  useAuthStore.getState().setSession(demoToken(role), user)
+/** Signs in with email + password, establishing the session on success. */
+export async function signIn(email: string, password: string): Promise<void> {
+  const tokens = await api.login({ email, password })
+  applyTokens(tokens)
 }
 
-/** Clears the local demo session. */
-export function signOutLocal(): void {
-  writeStored(null)
+/** Clears the in-memory session (both tokens). */
+export function signOut(): void {
+  refreshToken = null
+  inflightRefresh = null
   useAuthStore.getState().clearSession()
 }
 
-/** Restores a persisted demo session (if any) and marks init complete. Called
- * once at startup. */
+/**
+ * Attempts a silent token refresh. Returns the new access token on success or
+ * null if there is no refresh token or the refresh is rejected (in which case
+ * the session is cleared). Concurrent callers share a single in-flight request.
+ */
+export async function refreshSession(): Promise<string | null> {
+  if (!refreshToken) return null
+  if (inflightRefresh) return inflightRefresh
+
+  const current = refreshToken
+  inflightRefresh = (async () => {
+    try {
+      const tokens = await api.refresh(current)
+      applyTokens(tokens)
+      return tokens.access_token
+    } catch {
+      // A failed refresh (expired/revoked token, or the network being down) ends
+      // the session; the router then redirects to /login.
+      signOut()
+      return null
+    } finally {
+      inflightRefresh = null
+    }
+  })()
+
+  return inflightRefresh
+}
+
+/**
+ * Startup bootstrap. The refresh token is in-memory only, so a fresh page load
+ * has no session to restore — we simply mark initialization complete and let the
+ * router send the user to the login screen if needed.
+ */
 export function bootstrapSession(): void {
-  const stored = readStored()
-  if (stored) {
-    useAuthStore.getState().setSession(demoToken(stored.user.role), stored.user)
-  }
   useAuthStore.getState().finishInit()
 }
+
+// On a 401 the API client gives us one chance to silently refresh the access
+// token and have the original request retried. We attempt a refresh; on failure
+// refreshSession clears the session and the router redirects to /login.
+setUnauthorizedHandler(refreshSession)

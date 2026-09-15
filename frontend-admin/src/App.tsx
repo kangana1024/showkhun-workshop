@@ -5,10 +5,10 @@ import { bootstrapSession } from './auth/session'
 import { Toaster } from './components/ui/Toaster'
 import { ConfirmDialogHost } from './components/ui/ConfirmDialog'
 
-// Restore any persisted session before the first render. bootstrapSession is
-// synchronous and idempotent, so running it once at module load means the
-// router's protected-route decisions always see the real auth state — no effect,
-// no flash of the login screen.
+// Mark session initialization complete before the first render. Tokens live in
+// memory only (no persisted refresh token), so a fresh load has nothing to
+// restore; running this once at module load means the router's protected-route
+// decisions always see a settled auth state without a flash of the login screen.
 bootstrapSession()
 
 export function App() {

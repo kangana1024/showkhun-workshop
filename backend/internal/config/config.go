@@ -49,6 +49,9 @@ type Config struct {
 
 	// Alert holds the alerting/notification settings.
 	Alert AlertConfig
+
+	// Auth holds the authentication, JWT and RBAC settings.
+	Auth AuthConfig
 }
 
 // MongoConfig holds the settings used to connect to MongoDB.
@@ -183,6 +186,58 @@ type AlertConfig struct {
 	WebhookAllowPrivateHosts bool
 }
 
+// AuthConfig holds authentication, JWT and RBAC settings.
+type AuthConfig struct {
+	// Enabled toggles the auth subsystem. When true, mutating routes are guarded
+	// by JWT + RBAC middleware and the auth endpoints are mounted.
+	Enabled bool
+
+	// JWTSecret is the HMAC signing key for access and refresh tokens. It has NO
+	// default: when auth is enabled an empty secret fails startup (fail closed)
+	// so a deployment can never accidentally sign tokens with a known key.
+	JWTSecret string
+
+	// Issuer is the `iss` claim stamped on issued tokens and required on verify.
+	Issuer string
+
+	// AccessTokenTTL and RefreshTokenTTL bound the lifetime of access and refresh
+	// tokens respectively. Access tokens are short-lived; refresh tokens longer.
+	AccessTokenTTL  time.Duration
+	RefreshTokenTTL time.Duration
+
+	// ClockSkew is the leeway allowed when validating time-based claims, tolerating
+	// small clock differences between issuer and verifier.
+	ClockSkew time.Duration
+
+	// LoginMaxAttempts and LoginLockout implement a simple per-account login
+	// throttle: after MaxAttempts consecutive failures within the window the
+	// account is locked out for LoginLockout.
+	LoginMaxAttempts int
+	LoginWindow      time.Duration
+	LoginLockout     time.Duration
+
+	// RateLimit* configure the IP-keyed rate limiters in front of the public auth
+	// endpoints (defence at the edge, complementing the per-account throttle). The
+	// login/register limit is strict; refresh is looser because legitimate clients
+	// refresh often. Each is a request budget over RateLimitWindow.
+	RateLimitWindow   time.Duration
+	LoginRateLimit    int
+	RegisterRateLimit int
+	RefreshRateLimit  int
+
+	// Argon2 password-hashing parameters (argon2id). Defaults follow current
+	// OWASP guidance and can be tuned per deployment.
+	Argon2Memory      uint32
+	Argon2Iterations  uint32
+	Argon2Parallelism uint8
+
+	// Seed* provision an initial admin account on startup when no users exist, so
+	// a fresh deployment is reachable. SeedAdminEmail empty disables seeding.
+	SeedAdminEmail    string
+	SeedAdminUsername string
+	SeedAdminPassword string
+}
+
 // Load reads configuration from the environment, applying sensible defaults so
 // the server can boot with zero configuration during local development.
 func Load() (*Config, error) {
@@ -268,6 +323,30 @@ func Load() (*Config, error) {
 	v.SetDefault("ALERT_WEBHOOK_TIMEOUT", "5s")
 	v.SetDefault("ALERT_WEBHOOK_ALLOW_PRIVATE_HOSTS", false)
 
+	// Auth. The JWT secret has NO default on purpose: with auth enabled an empty
+	// secret aborts startup so tokens are never signed with a predictable key.
+	v.SetDefault("AUTH_ENABLED", true)
+	v.SetDefault("AUTH_JWT_SECRET", "")
+	v.SetDefault("AUTH_ISSUER", "showkhun-iot-platform")
+	v.SetDefault("AUTH_ACCESS_TOKEN_TTL", "15m")
+	v.SetDefault("AUTH_REFRESH_TOKEN_TTL", "168h") // 7 days
+	v.SetDefault("AUTH_CLOCK_SKEW", "30s")
+	v.SetDefault("AUTH_LOGIN_MAX_ATTEMPTS", 5)
+	v.SetDefault("AUTH_LOGIN_WINDOW", "15m")
+	v.SetDefault("AUTH_LOGIN_LOCKOUT", "15m")
+	// IP-keyed rate limits on the public auth endpoints. Defaults are generous
+	// enough for real users on a shared NAT but cut off automated abuse.
+	v.SetDefault("AUTH_RATE_LIMIT_WINDOW", "1m")
+	v.SetDefault("AUTH_LOGIN_RATE_LIMIT", 10)
+	v.SetDefault("AUTH_REGISTER_RATE_LIMIT", 5)
+	v.SetDefault("AUTH_REFRESH_RATE_LIMIT", 60)
+	v.SetDefault("AUTH_ARGON2_MEMORY", 65536) // 64 MiB
+	v.SetDefault("AUTH_ARGON2_ITERATIONS", 3)
+	v.SetDefault("AUTH_ARGON2_PARALLELISM", 2)
+	v.SetDefault("AUTH_SEED_ADMIN_EMAIL", "")
+	v.SetDefault("AUTH_SEED_ADMIN_USERNAME", "admin")
+	v.SetDefault("AUTH_SEED_ADMIN_PASSWORD", "")
+
 	cfg := &Config{
 		Env:              v.GetString("ENV"),
 		Host:             v.GetString("HOST"),
@@ -324,6 +403,27 @@ func Load() (*Config, error) {
 			WebhookTimeout:           v.GetDuration("ALERT_WEBHOOK_TIMEOUT"),
 			WebhookAllowPrivateHosts: v.GetBool("ALERT_WEBHOOK_ALLOW_PRIVATE_HOSTS"),
 		},
+		Auth: AuthConfig{
+			Enabled:           v.GetBool("AUTH_ENABLED"),
+			JWTSecret:         v.GetString("AUTH_JWT_SECRET"),
+			Issuer:            v.GetString("AUTH_ISSUER"),
+			AccessTokenTTL:    v.GetDuration("AUTH_ACCESS_TOKEN_TTL"),
+			RefreshTokenTTL:   v.GetDuration("AUTH_REFRESH_TOKEN_TTL"),
+			ClockSkew:         v.GetDuration("AUTH_CLOCK_SKEW"),
+			LoginMaxAttempts:  v.GetInt("AUTH_LOGIN_MAX_ATTEMPTS"),
+			LoginWindow:       v.GetDuration("AUTH_LOGIN_WINDOW"),
+			LoginLockout:      v.GetDuration("AUTH_LOGIN_LOCKOUT"),
+			RateLimitWindow:   v.GetDuration("AUTH_RATE_LIMIT_WINDOW"),
+			LoginRateLimit:    v.GetInt("AUTH_LOGIN_RATE_LIMIT"),
+			RegisterRateLimit: v.GetInt("AUTH_REGISTER_RATE_LIMIT"),
+			RefreshRateLimit:  v.GetInt("AUTH_REFRESH_RATE_LIMIT"),
+			Argon2Memory:      uint32(v.GetInt("AUTH_ARGON2_MEMORY")),
+			Argon2Iterations:  uint32(v.GetInt("AUTH_ARGON2_ITERATIONS")),
+			Argon2Parallelism: uint8(v.GetInt("AUTH_ARGON2_PARALLELISM")),
+			SeedAdminEmail:    v.GetString("AUTH_SEED_ADMIN_EMAIL"),
+			SeedAdminUsername: v.GetString("AUTH_SEED_ADMIN_USERNAME"),
+			SeedAdminPassword: v.GetString("AUTH_SEED_ADMIN_PASSWORD"),
+		},
 	}
 
 	if err := cfg.validate(); err != nil {
@@ -345,6 +445,12 @@ func (c *Config) IsProduction() bool {
 func (c *Config) validate() error {
 	if c.Port < 1 || c.Port > 65535 {
 		return fmt.Errorf("invalid port %d: must be between 1 and 65535", c.Port)
+	}
+	// In production a wildcard CORS origin is unsafe: combined with credentialed
+	// requests it lets any site call the API as the logged-in user. Require an
+	// explicit allowlist in prod; "*" stays allowed for development/default.
+	if c.IsProduction() && strings.TrimSpace(c.CORSAllowOrigins) == "*" {
+		return fmt.Errorf("CORS_ALLOW_ORIGINS must be an explicit allowlist in production, not \"*\" (set APP_CORS_ALLOW_ORIGINS)")
 	}
 	if c.ShutdownTimeout <= 0 {
 		return fmt.Errorf("shutdown timeout must be positive, got %s", c.ShutdownTimeout)
@@ -389,6 +495,44 @@ func (c *Config) validate() error {
 		}
 		if c.MQTT.QoS > 2 {
 			return fmt.Errorf("mqtt QoS must be 0, 1 or 2, got %d", c.MQTT.QoS)
+		}
+	}
+	if c.Auth.Enabled {
+		// Fail closed: never sign tokens with an empty or weak secret. 32 bytes is
+		// the minimum for HS256's security margin.
+		if len(c.Auth.JWTSecret) < 32 {
+			return fmt.Errorf("auth JWT secret must be set and at least 32 bytes when auth is enabled (set APP_AUTH_JWT_SECRET)")
+		}
+		if c.Auth.AccessTokenTTL <= 0 {
+			return fmt.Errorf("auth access token TTL must be positive, got %s", c.Auth.AccessTokenTTL)
+		}
+		if c.Auth.RefreshTokenTTL <= c.Auth.AccessTokenTTL {
+			return fmt.Errorf("auth refresh token TTL (%s) must exceed access token TTL (%s)",
+				c.Auth.RefreshTokenTTL, c.Auth.AccessTokenTTL)
+		}
+		if c.Auth.ClockSkew < 0 {
+			return fmt.Errorf("auth clock skew must not be negative, got %s", c.Auth.ClockSkew)
+		}
+		if c.Auth.Argon2Memory < 8192 {
+			return fmt.Errorf("auth argon2 memory must be at least 8192 KiB, got %d", c.Auth.Argon2Memory)
+		}
+		if c.Auth.Argon2Iterations < 1 {
+			return fmt.Errorf("auth argon2 iterations must be at least 1, got %d", c.Auth.Argon2Iterations)
+		}
+		if c.Auth.Argon2Parallelism < 1 {
+			return fmt.Errorf("auth argon2 parallelism must be at least 1, got %d", c.Auth.Argon2Parallelism)
+		}
+		if c.Auth.RateLimitWindow <= 0 {
+			return fmt.Errorf("auth rate limit window must be positive, got %s", c.Auth.RateLimitWindow)
+		}
+		if c.Auth.LoginRateLimit < 1 {
+			return fmt.Errorf("auth login rate limit must be positive, got %d", c.Auth.LoginRateLimit)
+		}
+		if c.Auth.RegisterRateLimit < 1 {
+			return fmt.Errorf("auth register rate limit must be positive, got %d", c.Auth.RegisterRateLimit)
+		}
+		if c.Auth.RefreshRateLimit < 1 {
+			return fmt.Errorf("auth refresh rate limit must be positive, got %d", c.Auth.RefreshRateLimit)
 		}
 	}
 	return nil

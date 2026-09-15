@@ -1,33 +1,67 @@
+import { useState } from 'react'
+import { useForm } from 'react-hook-form'
+import { zodResolver } from '@hookform/resolvers/zod'
+import { z } from 'zod'
 import { useNavigate, useLocation, Navigate } from 'react-router'
 import { Cpu } from 'lucide-react'
-import { useAuthStore, selectIsAuthenticated, type Role } from '../stores/auth'
-import { signInLocal } from '../auth/session'
+import { useAuthStore, selectIsAuthenticated } from '../stores/auth'
+import { signIn } from '../auth/session'
+import { ApiError } from '../api/client'
 import { Card } from '../components/ui/Card'
+import { Button } from '../components/ui/Button'
+import { FormRow, Label, Input, FieldError } from '../components/ui/Field'
 
-const ROLES: { role: Role; blurb: string }[] = [
-  { role: 'admin', blurb: 'Full access incl. user management' },
-  { role: 'operator', blurb: 'Manage devices and alert rules' },
-  { role: 'viewer', blurb: 'Read-only access' },
-]
+const loginSchema = z.object({
+  email: z.string().min(1, 'Email is required').email('Enter a valid email'),
+  password: z.string().min(1, 'Password is required'),
+})
 
-// Pre-auth login screen. The Go backend has no auth until step-18, so this
-// establishes a local demo session by role. Step-18 replaces it with a real
-// email/password form posting to the auth API.
+type LoginValues = z.infer<typeof loginSchema>
+
+// Login screen: email/password against the backend auth API. On success the
+// session (in-memory access + refresh tokens) is established and the user is
+// returned to wherever they were headed.
 export function LoginPage() {
   const navigate = useNavigate()
   const location = useLocation()
   const authenticated = useAuthStore(selectIsAuthenticated)
   const initializing = useAuthStore((s) => s.initializing)
+  const [formError, setFormError] = useState<string | null>(null)
 
   const from = (location.state as { from?: string } | null)?.from ?? '/'
 
+  const {
+    register,
+    handleSubmit,
+    formState: { errors, isSubmitting },
+  } = useForm<LoginValues>({
+    resolver: zodResolver(loginSchema),
+    defaultValues: { email: '', password: '' },
+  })
+
+  // Already signed in: bounce to the intended destination.
   if (!initializing && authenticated) {
     return <Navigate to={from} replace />
   }
 
-  function chooseRole(role: Role) {
-    signInLocal(role)
-    navigate(from, { replace: true })
+  async function onSubmit(values: LoginValues) {
+    setFormError(null)
+    try {
+      await signIn(values.email, values.password)
+      navigate(from, { replace: true })
+    } catch (err) {
+      // The backend returns a single generic message for any credential failure;
+      // surface it as-is (no field-level hints, by design).
+      if (err instanceof ApiError) {
+        setFormError(
+          err.status === 429
+            ? 'Too many attempts. Please wait a moment and try again.'
+            : 'Invalid email or password.',
+        )
+      } else {
+        setFormError('Unable to sign in. Please try again.')
+      }
+    }
   }
 
   return (
@@ -45,31 +79,49 @@ export function LoginPage() {
           </div>
         </div>
 
-        <p className="mb-4 rounded-md border border-warning/30 bg-warning/10 px-3 py-2 text-xs text-warning">
-          Demo sign-in. The backend gains real authentication in step-18; for
-          now pick a role to explore the console.
-        </p>
+        {formError ? (
+          <p
+            role="alert"
+            className="mb-4 rounded-md border border-critical/30 bg-critical/10 px-3 py-2 text-sm text-critical"
+          >
+            {formError}
+          </p>
+        ) : null}
 
-        <div className="space-y-2">
-          {ROLES.map(({ role, blurb }) => (
-            <button
-              key={role}
-              type="button"
-              onClick={() => chooseRole(role)}
-              className="flex w-full items-center justify-between rounded-md border border-border bg-surface-raised px-4 py-3 text-left transition-colors hover:border-brand"
-            >
-              <span>
-                <span className="block text-sm font-medium capitalize text-foreground">
-                  {role}
-                </span>
-                <span className="block text-xs text-muted">{blurb}</span>
-              </span>
-              <span className="rounded-md border border-border px-2.5 py-1 text-sm text-muted">
-                Enter
-              </span>
-            </button>
-          ))}
-        </div>
+        <form onSubmit={handleSubmit(onSubmit)} noValidate>
+          <FormRow>
+            <Label htmlFor="email" required>
+              Email
+            </Label>
+            <Input
+              id="email"
+              type="email"
+              autoComplete="username"
+              autoFocus
+              aria-invalid={Boolean(errors.email)}
+              {...register('email')}
+            />
+            <FieldError message={errors.email?.message} />
+          </FormRow>
+
+          <FormRow>
+            <Label htmlFor="password" required>
+              Password
+            </Label>
+            <Input
+              id="password"
+              type="password"
+              autoComplete="current-password"
+              aria-invalid={Boolean(errors.password)}
+              {...register('password')}
+            />
+            <FieldError message={errors.password?.message} />
+          </FormRow>
+
+          <Button type="submit" className="w-full" disabled={isSubmitting}>
+            {isSubmitting ? 'Signing in…' : 'Sign in'}
+          </Button>
+        </form>
       </Card>
     </div>
   )

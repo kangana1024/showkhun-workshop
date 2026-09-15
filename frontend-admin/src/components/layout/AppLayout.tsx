@@ -1,18 +1,24 @@
-import { NavLink, Outlet } from 'react-router'
+import { NavLink, Outlet, useNavigate } from 'react-router'
 import { LogOut, Cpu } from 'lucide-react'
 import { NAV_ITEMS } from '../../routes/nav'
 import { useAuthStore, roleAtLeast } from '../../stores/auth'
-import { signOutLocal } from '../../auth/session'
+import { signOut } from '../../auth/session'
 import { Badge } from '../ui/Badge'
 import { cn } from '../../lib/cn'
 
 export function AppLayout() {
   const user = useAuthStore((s) => s.user)
   const role = user?.role ?? null
+  const navigate = useNavigate()
 
   const visibleItems = NAV_ITEMS.filter(
     (item) => !item.minRole || roleAtLeast(role, item.minRole),
   )
+
+  function onSignOut() {
+    signOut()
+    navigate('/login', { replace: true })
+  }
 
   return (
     <div className="flex h-full">
@@ -63,7 +69,7 @@ export function AppLayout() {
           </div>
           <button
             type="button"
-            onClick={signOutLocal}
+            onClick={onSignOut}
             className="mt-3 flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-sm text-muted transition-colors hover:bg-surface-raised hover:text-foreground"
           >
             <LogOut className="size-4" />
